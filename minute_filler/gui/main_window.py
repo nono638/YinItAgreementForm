@@ -111,7 +111,7 @@ from ..batch import (BATCH_EXT, HELD, MISMATCH_LEAD, NOT_INVOICED, Doc, Job, cas
                      billed_split_rule, job_from_origin, job_origin, join_entries, new_invoice_set, origin_fixes,
                      copy_inputs, counts_covers, cover_note, documents_not_here, fixes_without_cover, follow_moves,
                      move_case_folders, moved_path, out_dir_for, read_loaders, record_documents, remerge, same_case,
-                     split_forgotten, trial_day_only)
+                     split_forgotten, transcript_files, trial_day_only)
 from ..extract_llm import OllamaExtractor
 from ..extract_regex import find_dates, use_firm_answers
 from ..dates import us_date
@@ -347,8 +347,8 @@ BADGE_WORDS = {"regex": "found", "derived": "worked out"}
 BADGE_TIPS = {"regex": "Found in the document", "AI": "Suggested by the AI model - please check",
               "default": "Your default setting", "derived": "Worked out from the other details",
               # (the user, 2026-10-30: every count says whose pages)
-              "PDF": "Total pages (every reporter's), counted from the transcript PDF, without the word index\n"
-                     "(the line under it says which pages)",
+              "PDF": "Total pages (every reporter's), counted from the transcript (PDF or .txt), without the\n"
+                     "word index (the line under it says which pages)",
               "records": "From your records: an earlier job with the same index number - please check",
               "you": "Entered by you"}
 BADGE_WIDTH = 74  # (px at 100 %: "worked out" fits)
@@ -368,17 +368,17 @@ SPEEDS_TIP = ("The speeds a firm ordering alone may choose from on its invoice, 
               "ticked: the invoice bills that speed alone. They are kept for the next job too.\n"
               "The minute agreement form names one of them (Speed), so they can be ticked while Invoice is\n"
               "unticked too. A firm whose speed is chosen in the table below is billed that speed alone.")
-EST_PAGES_TIP = ("Counted from the transcript PDF: every page, whoever wrote it (without the word index,\n"
+EST_PAGES_TIP = ("Counted from the transcript (PDF or .txt): every page, whoever wrote it (without the word index,\n"
                  "or a Min-U-Script cover before the title page: that isn't a page).\n"
                  "It is read four ways (the pages up to the index, the line numbers, the printed page numbers,\n"
                  "the index from the end); when two of them agree on another count, or the index would take\n"
-                 "more than a quarter of the PDF (rounded up; 5 pages of a short one), the field turns amber\n"
+                 "more than a quarter of the file (rounded up; 5 pages of a short one), the field turns amber\n"
                  "and a warning under it says so.\n"
                  "Each attorney's minute agreement shows the pages that attorney ordered (the whole day,\n"
                  "or its excerpt under Who ordered which pages…); the MOFR the pages anyone ordered.\n"
                  "Your invoice bills only your own pages of them (Invoice card: Billed).\n"
                  "A number you type is yours: your invoice bills it, and it is the day's pages on every\n"
-                 "agreement (an excerpt counts its pages of it). Typed below the PDF's count, Generate asks\n"
+                 "agreement (an excerpt counts its pages of it). Typed below the transcript's total pages, Generate asks\n"
                  "about the index when the two would decide it differently. No transcript (a caption page\n"
                  "only)? Type the pages here and the invoice bills them (a number read from an e-mail isn't\n"
                  "billed).")
@@ -1891,7 +1891,7 @@ class MainWindow(QMainWindow):
         fb.labelForField(self.rows["est_pages"]).setToolTip(EST_PAGES_TIP)
         self.rows["est_pages"].edit.setToolTip(EST_PAGES_TIP)
         # what the number counts ("Transcript pages 378–460 · excludes the 13 word-index pages after them"), and
-        # a warning when the PDF's readings of its pages disagree (Job.pages_help); hidden without a transcript
+        # a warning when the transcript's readings of its pages disagree (Job.pages_help); hidden without a transcript
         help_box = QVBoxLayout()
         help_box.setSpacing(4)
         self.pages_help = QLabel("")
@@ -3192,10 +3192,10 @@ class MainWindow(QMainWindow):
         for d in docs:
             if d.ing.kind == "image":
                 todo.append(d)
+            elif d.ing.kind == "pdf" or d.is_transcript():  # (an ASCII transcript too: its title page says it all)
+                if job.case.missing_required() or job.case.fields["case_name"].source == SRC_RECORDS:
+                    todo.append(d)
             elif d.ing.kind in ("email", "text") and self.s.ai_for_text:
-                todo.append(d)
-            elif d.ing.kind == "pdf" and (job.case.missing_required()
-                                          or job.case.fields["case_name"].source == SRC_RECORDS):
                 todo.append(d)
         if not todo:
             return
@@ -5485,7 +5485,7 @@ class MainWindow(QMainWindow):
                     attorneys()
                 found.append((4, Problem("check", f"No invoice for the case yet: {stuck}",
                                          "No invoice for the case yet", other_day)))
-        if self.pages_warn.text().strip():  # (the PDF's readings disagree: the user, 2026-10-30, whose pages)
+        if self.pages_warn.text().strip():  # (the transcript's readings disagree: the user, 2026-10-30, whose pages)
             found.append((7, Problem("check", self.pages_warn.text().strip(), "Check the total page count",
                                      field("est_pages"))))
         for key, note in self.date_notes.items():
@@ -5733,10 +5733,10 @@ class MainWindow(QMainWindow):
             left_out = " or ".join(OUTPUTS[o].lower() for o in missing)
             reasons = {"invoice": "An invoice needs pages to bill, and the Pages field says 0."
                        if job.transcript_pages() or job.pages_typed() else
-                       "An invoice needs pages to bill, and this job has no transcript PDF: type the pages to bill "
-                       "in Est. number of pages (Pages and dates) to make one.",
-                       "runsheet": "A run sheet needs a transcript PDF (the initials on its pages), and this job "
-                                   "has none."}
+                       "An invoice needs pages to bill, and this job has no transcript (PDF or .txt): type the pages "
+                       "to bill in Est. number of pages (Pages and dates) to make one.",
+                       "runsheet": "A run sheet needs a transcript (PDF or .txt) with the initials on its pages, and "
+                                   "this job has none."}
             why = "\n".join(reasons[o] for o in missing if o in reasons)
             if QMessageBox.question(
                     self, f"No {left_out}", f"{why}\n\nMake the other outputs without the {left_out}?"
@@ -6963,11 +6963,12 @@ class MainWindow(QMainWindow):
                 # Not a page count of a transcript (SRC_PDF) when every PDF is read again: it is counted again
                 # from the transcript. Kept as typed, the invoice would bill it as "the Pages field"
                 # (Job.pages_typed) instead of the user's own pages of a transcript of several reporters. (When
-                # a PDF is missing, it may be the transcript: an order letter saved as a PDF is no count.)
+                # a PDF, or a .txt its record names as a transcript, is missing, it may be the transcript:
+                # batch.transcript_files.)
                 # Nor a speed a document named: the agreement form's speed is the Settings rule's unless the user
                 # chose one (merge.refresh_speed), and an e-mail's speed was never the user's choice.
-                pdfs = [p for p in own if p.lower().endswith(".pdf")]
-                pdf_back = bool(pdfs) and all(p in there for p in pdfs)
+                files = transcript_files(own, job.old_texts)
+                pdf_back = bool(files) and all(p in there for p in files)
                 for key, f in job.case.fields.items():
                     if f.value and f.source not in (SRC_DEFAULT, SRC_DERIVED) and not (
                             f.source == SRC_PDF and pdf_back) and key != "delivery":
@@ -7141,16 +7142,16 @@ class MainWindow(QMainWindow):
         if "invoice" in self.output_boxes:
             self.output_boxes["invoice"].setToolTip(
                 "An invoice for each ticked attorney, priced from the rate sheet" if pages else
-                "Needs pages to bill: a transcript PDF among the inputs, or the pages\n"
+                "Needs pages to bill: a transcript (PDF or .txt) among the inputs, or the pages\n"
                 "typed in Est. number of pages (a number read from an e-mail isn't billed).")
         if "runsheet" in self.output_boxes:
             self.output_boxes["runsheet"].setToolTip(
                 "Adds the transcript's takes (who wrote which pages, from the initials on each page)\n"
                 "to the case's run sheet in Excel, or starts one (Settings → Run sheets)" if job.transcript_pages()
-                else "Needs a transcript PDF among the inputs (the initials on its pages).\n"
+                else "Needs a transcript (PDF or .txt) among the inputs (the initials on its pages).\n"
                      "Jobs without one get no run sheet.")
             self.rs_info.setText("" if job.transcript_pages() or not job.docs else
-                                 "⚠ no transcript PDF: no run sheet for this job")
+                                 "⚠ no transcript (PDF or .txt): no run sheet for this job")
             self.rs_info.setVisible(bool(self.rs_info.text()))
         self._show_pages_help(job)
         self._show_form_speed()
@@ -7221,7 +7222,7 @@ class MainWindow(QMainWindow):
             elif job.transcript_pages() or job.pages_typed():
                 self._warn("⚠ the Pages field says 0: no invoice for this job")
             else:
-                self._warn("⚠ no transcript PDF: type the pages to bill in Est. number of pages")
+                self._warn("⚠ no transcript (PDF or .txt): type the pages to bill in Est. number of pages")
             return None, 1
         if owned:  # whose pages to bill isn't known: no prices until Whose pages... says
             # (the reason names the file, which can be very long: it goes in the tooltip)
@@ -7501,7 +7502,7 @@ class MainWindow(QMainWindow):
         self._math_saves_kept(before)
 
     def _show_pages_help(self, job: Job) -> None:
-        """The lines under Est. number of pages: what the number counts, and a warning when the transcript PDF's
+        """The lines under Est. number of pages: what the number counts, and a warning when the transcript's
         readings of its pages disagree (Job.pages_help); the row is hidden for a job without a transcript."""
         line, warning = job.pages_help()
         # (the row first: showing it shows every label in it)

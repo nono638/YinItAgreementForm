@@ -57,6 +57,63 @@ def invoice_text(title="Smith v Jones", index="712222-2024", date="5-22-2026") -
     return INVOICE.format(title=title, index=index, date=date)
 
 
+# The title page of a fictional ASCII transcript, as the CAT software exports one: line numbers ten spaces in, the
+# index number on the line under its label, the reporter's name and title on the last lines
+ASCII_TITLE = [
+    "SUPREME COURT OF THE STATE OF NEW YORK",
+    "     COUNTY OF QUEENS:  CIVIL TERM:  PART 14",
+    "--------------------------------------X",
+    "JANE Q. ROE",
+    "                 Plaintiff,          INDEX NO.",
+    "           -against-",
+    "SAM POE",
+    "                 Defendant.          Inquest",
+    "--------------------------------------X",
+    "H E L D:",
+    "         100 Example Street",
+    "         June 3, 2026",
+    "B E F O R E :",
+    "         THE HONORABLE MARIA T. ALVAREZ",
+    "A P P E A R A N C E S :",
+    "         EXAMPLE LAW GROUP PC",
+    "         BY: ALEX DOE, Esq.",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "                                      PAT REPORTER",
+]
+ASCII_INDEX_LINE = "                                                      712345-2021"  # (under INDEX NO., unnumbered)
+
+
+def ascii_transcript(pages: list[tuple[int | None, str, list[str]]], margin: int = 10, head: str = "Proceedings",
+                     form_feeds: bool = True, eol: str = "\r\n") -> str:
+    """A fictional ASCII transcript: one (printed page number, initials, lines) per page. Each page as the CAT software
+    writes it: its number at the right of the first line (None: none), the running head (not on the first page),
+    each line numbered `margin` spaces in with a blank line between (double spaced), the initials at the foot, a form
+    feed after it (form_feeds=False: none, the pages one after the other). The first page's fifth line has the index
+    number under it, as a caption's right-hand column runs on."""
+    out = []
+    for k, (number, initials, lines) in enumerate(pages):
+        page = ["", " " * 70 + (f"{number:>4}" if number is not None else "")]
+        page += [" " * 40 + head] if k else []
+        page += ["", ""]
+        for n, line in enumerate(lines[:25], 1):
+            page.append(f"{' ' * margin}{n:>2}    {line}".rstrip())
+            page.append(ASCII_INDEX_LINE if k == 0 and n == 5 else "")
+        page += ["", " " * 70 + initials]
+        out.append(eol.join(page) + eol + ("\f" if form_feeds else ""))
+    return "".join(out)
+
+
+def dialogue(n: int = 25, words: str = "the witness answers") -> list[str]:
+    """Lines of dialogue for a page of a fictional transcript."""
+    return [f"     Q.  Line {i}: {words}" if i % 2 else f"     A.  Yes, {words}." for i in range(1, n + 1)]
+
+
 def best(ex, key):
     """The most confident value an extraction found for a field ("" if none)."""
     cands = sorted(ex.fields.get(key, []), key=lambda c: -c.confidence)

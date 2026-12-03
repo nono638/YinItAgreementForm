@@ -165,16 +165,23 @@ records.</li>
 """),
     # -------------------------------------------------------------------------------------- What you can put in
     T("input-documents", INPUT, "The documents it reads",
-      "pdf transcript invoice photo picture image scan email word docx txt html web page msg outlook file types",
+      "pdf transcript invoice photo picture image scan email word docx txt ascii html web page msg outlook file types "
+      "encoding",
       """
 <ul>
 <li><b>Transcript PDFs</b>: the best input. The case details come from the title page. The transcript's total pages (every
 reporter's) are counted, and the invoice bills your pages (your own, when several reporters wrote it).</li>
+<li><b>ASCII transcripts</b> (<code>.txt</code>, as your CAT software exports them): read like a transcript PDF. The
+title page gives the case details, and the pages are counted from their page numbers and the initials at the foot
+of each page. A take's file name (<code>26-06-03--10-15</code>) also gives its date. Dropped with the day's PDF, or
+with the day's combined ASCII, its pages are counted once (the line under <i>Est. number of pages</i> says which file
+was left out).</li>
 <li><b>Other PDFs</b>: an invoice, a scanned order, a printed e-mail. Scans are read by Windows' text
 recognition.</li>
 <li><b>Photos and screenshots</b>: JPG, PNG, iPhone HEIC, TIFF, BMP, WebP (<a href="topic:input-photos">more</a>).</li>
 <li><b>E-mails</b>: paste the text, or drop a saved <code>.eml</code> (<a href="topic:input-email">more</a>).</li>
-<li><b>Word</b> (<code>.docx</code>), <code>.txt</code> and saved web pages.</li>
+<li><b>Word</b> (<code>.docx</code>), other <code>.txt</code> files and saved web pages. A text file is read
+whatever a Windows program saved it as (plain ASCII, ANSI, UTF-8 or Unicode).</li>
 <li><b>A whole folder</b>: File → Open a folder of documents (batch)… (<a href="topic:batch-folder">more</a>).</li>
 </ul>
 <p>Outlook <code>.msg</code> files can't be read: copy the e-mail's text and paste it instead.</p>
@@ -221,7 +228,8 @@ What they say is combined.</p>
 <p>Each field has a badge saying where its value came from:</p>
 <ul>
 <li><b>found</b>: found in the document;</li>
-<li><b>PDF</b>: counted from the transcript PDF itself (the total page count, every reporter's pages);</li>
+<li><b>PDF</b>: counted from the transcript itself, its PDF or its <code>.txt</code> (the total page count, every
+reporter's pages);</li>
 <li><b>records</b>: a case name an earlier job with the same index number has in your records. It is a suggestion,
 always highlighted, and Generate asks you to confirm it;</li>
 <li><b>AI</b>: suggested by the <a href="topic:ai-what">AI helper</a>;</li>
@@ -252,7 +260,8 @@ job list shows the same with a ⚠ on the job (<a href="topic:batch-job-list">mo
     T("check-pages", CHECK, "The total page count (Est. number of pages)",
       "pages count number of pages word index min-u-script estimate typed amber warning concordance",
       """
-<p><i>Est. number of pages</i> is counted from the transcript PDF when there is one: every page, whoever wrote it,
+<p><i>Est. number of pages</i> is counted from the transcript (its PDF or its ASCII <code>.txt</code>) when there is
+one: every page, whoever wrote it,
 without the word index printed after the transcript. The line under the field says which pages
 ("Transcript pages 378–460 · excludes the 13 word-index pages after them").</p>
 <p>A <b>Min-U-Script cover</b> before the title page (no page number, no initials, no line numbers) isn't a page: it
@@ -261,7 +270,7 @@ counts. A past job opened again counts the same way, and a note says when that c
 already made keep what they say.</p>
 <p>The count is read four ways: the pages up to the word index, the pages with line numbers, the printed page
 numbers, and the index found from the end. When two of them agree on another count, or the index would take more
-than a quarter of the PDF, the field turns amber and a warning under it says so: check the count (the other count
+than a quarter of the file, the field turns amber and a warning under it says so: check the count (the other count
 is in the ▾ list).</p>
 <p><b>A number you type</b> stays. It is what your invoice bills, and the day's pages on every agreement. Typed below
 the transcript's own count, when the two would decide the <a href="topic:inv-index">index</a> differently, Generate

@@ -13,6 +13,8 @@ QUESTIONS: list[tuple[str, tuple[str, ...]]] = [
     ("what is each part of the screen for", ("start-window",)),
     # What you can put in
     ("can it read a word document", ("input-documents",)),
+    ("can it read the ascii from my cat software", ("input-documents",)),
+    ("can i drop a txt transcript instead of the pdf", ("input-documents", "check-pages")),
     ("paste the email from the lawyer", ("input-email",)),
     ("take a picture of the order with my phone", ("input-photos",)),
     ("order came in two separate pdfs", ("input-several",)),

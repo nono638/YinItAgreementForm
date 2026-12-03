@@ -190,13 +190,14 @@ def test_the_combined_forms(trial, s):
     trial[0].case.proc_types = {"Trial"}
     for job in trial[1:]:
         job.case.proc_types = {"Hearing"}
-    trial[3].case.set("delivery_date", "11/20/2026")
-    trial[1].case.set("delivery_date", "11/2/2026")
+    # (far off: the other days' own delivery dates count from today, and must come before these)
+    trial[3].case.set("delivery_date", "11/20/2099")
+    trial[1].case.set("delivery_date", "11/2/2099")
     forms = case_forms(form_groups(trial, s)[0], s, ["agreement", "mofr"])
     by = {(f.atty.name if f.atty else f.kind): (f, days) for f, days in forms}
     alex_form, alex_days = by["Alex B. Counsel"]
     assert alex_form.case.get("judge") == trial[0].case.get("judge") and alex_form.case.get("copies") == "4"
-    assert alex_form.case.proc_types == {"Trial", "Hearing"} and alex_form.case.get("delivery_date") == "11/20/2026"
+    assert alex_form.case.proc_types == {"Trial", "Hearing"} and alex_form.case.get("delivery_date") == "11/20/2099"
     robin_form, robin_days = by["Robin Example"]
     assert robin_form.case.proc_types == {"Hearing"} and [j.case.get("dates") for j in robin_days] == \
         ["9/30/2026", "10/2/2026"]

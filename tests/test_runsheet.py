@@ -274,7 +274,7 @@ def test_a_batch_puts_every_day_on_one_run_sheet(tmp_path, s):
     sheets = list((tmp_path / "sheets").glob("*.xlsx"))
     assert len(sheets) == 1 and done == sheets and len(sheet_rows(sheets[0])) == 6
     smith = next(j for j in jobs if "Smith" in j.title())
-    assert smith.error == "no run sheet: no transcript PDF among the inputs" and not smith.saved
+    assert smith.error == "no run sheet: no transcript (PDF or .txt) among the inputs" and not smith.saved
 
 
 def test_a_run_sheet_goes_in_the_cases_own_folder(tmp_path, s):

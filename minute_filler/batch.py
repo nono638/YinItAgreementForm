@@ -212,6 +212,11 @@ class Doc:
         """The document as Job.page_basis and Job.front_owner name it: its path (its name when pasted)."""
         return self.path or self.ing.name
 
+    def is_transcript(self) -> bool:
+        """A transcript whose pages were counted: its PDF, or its ASCII .txt (a photo of a transcript has no pages to
+        count). Its pages are the ones billed and on the run sheet."""
+        return self.regex.doc_kind == "transcript" and self.ing.has_pages
+
     def index_numbers(self) -> set[str]:
         """Every index number its own reading found (the rules' and the AI's, the file name's too), as jobs
         compare them (index_key): {"712345/2021"}, or several on the title page of cases tried together; empty
@@ -384,6 +389,11 @@ class Job:
     old_fixes: dict = field(default_factory=dict)
     old_fixes_exact: bool = False
     old_read: list = field(default_factory=list)
+    # the file names of the record's ASCII transcripts (job_origin's "texts"): those of its .txt documents it waits for
+    # as for its PDFs (transcript_files); none in a record made before 2.19, whose .txt files were e-mails and notes
+    old_texts: list = field(default_factory=list)
+    # same_pages's answer, kept until the documents or their pages change (the window asks for transcripts() often)
+    _same: tuple = field(default=((), []), repr=False, compare=False)
 
     def is_empty(self) -> bool:
         """Nothing dropped and nothing typed."""
@@ -505,11 +515,35 @@ class Job:
         return len(agreement_orderers(self.case, self.ordered_pages()))
 
     def transcripts(self) -> list[Doc]:
-        """The transcript PDFs among the job's documents (a photo of a transcript has no pages to count)."""
-        return [d for d in self.docs if d.regex.doc_kind == "transcript" and d.ing.kind == "pdf"]
+        """The transcripts among the job's documents whose pages were counted (Doc.is_transcript), each counted once:
+        one whose pages another of them already has is left out (same_pages_as)."""
+        dupes = {id(d) for d, _ in self.same_pages()}
+        return [d for d in self.docs if d.is_transcript() and id(d) not in dupes]
+
+    def same_pages(self) -> list[tuple[Doc, Doc]]:
+        """The transcripts left out of the count, each with the transcript counted that has its pages (same_pages_as;
+        a take inside a day's ASCII made from it, inside that day's PDF, names the PDF): [(<Roe.txt>, <Roe.pdf>)]. The
+        same day dropped as its PDF and its ASCII, or a day's ASCII with the take files it was made from, would bill
+        its pages twice."""
+        docs = [d for d in self.docs if d.is_transcript()]
+        key = tuple((id(d), id(d.ing), id(d.ing.marks), len(d.ing.marks)) for d in docs)
+        if self._same[0] == key:
+            return list(self._same[1])
+        has = {id(d): same_pages_as(d, docs) for d in docs}
+        out = []
+        for d in docs:
+            other = has[id(d)]
+            for _ in docs:  # (to the one counted; a chain is never longer than the documents)
+                if other is None or has[id(other)] is None:
+                    break
+                other = has[id(other)]
+            if other is not None:
+                out.append((d, other))
+        self._same = (key, out)
+        return list(out)
 
     def transcript_pages(self) -> int:
-        """Pages of the transcript PDFs among the inputs, without the word index printed after them; 0 when
+        """Pages of the transcripts among the inputs (PDF or ASCII), without the word index printed after them; 0 when
         there is none (then no run sheet can be made, nor an invoice unless the pages are typed in)."""
         return sum(transcript_pages(d.ing) for d in self.transcripts())
 
@@ -521,16 +555,16 @@ class Job:
 
     def record_count_held(self) -> str:
         """The warning while the Pages field holds the count of the record the job was opened from (Job.old_count),
-        kept as if typed because a PDF of it is away (MainWindow.open_past_job); "" when it doesn't. Until the PDF is
-        back it is billed as a number typed: every reporter's pages, and on an older record the covers, on the user's
+        kept as if typed because a transcript of it is away (transcript_files; MainWindow.open_past_job); "" when it
+        doesn't. Until it is back it is billed as a number typed: every reporter's pages, and on an older record the covers, on the user's
         invoice (what the document back then corrects: a warning says so, not a hold). A number really typed over it
         says nothing: that is the user's."""
         fs = self.case.fields["est_pages"]
         held = self.old_count and fs.source == SRC_USER and to_int(fs.value, -1) == self.old_count
         if not held or not self.transcripts():
             return ""
-        pdfs = [p for p in self.old_sources if p.lower().endswith(".pdf")]
-        away = [Path(p).name for p in documents_not_here(pdfs, [d.key() for d in self.docs])]
+        files = transcript_files(self.old_sources, self.old_texts)
+        away = [Path(p).name for p in documents_not_here(files, [d.key() for d in self.docs])]
         what = (f"{', '.join(away[:-1])} and {away[-1]} are" if len(away) > 1 else f"{away[0]} is" if away
                 else "the rest of its transcripts are")
         cover = "any Min-U-Script cover and " if self.old_places else ""
@@ -544,7 +578,7 @@ class Job:
         ("Transcript pages 378–460 · excludes the 13 word-index pages after them", ""). The page numbers are as read,
         in the stretches they run in ("Transcript pages 1–39, 10–29": takes.run_numbers). A Min-U-Script cover left
         out says so ("· without the Min-U-Script cover"). A count taken from another reading than the scan says so on a
-        second line. ("", "") without a transcript PDF."""
+        second line. ("", "") without a transcript (PDF or ASCII)."""
         docs = self.transcripts()
         if not docs:
             return "", ""
@@ -583,6 +617,7 @@ class Job:
                 span = f"Transcript pages {read or f'{c.first}–{c.last}'}"
             line = f"{span} · {gone}" if index else f"{span} ({gone})"
         notes = [name(d) + c.note for d, _, c in reads if c and c.note and not c.warning]
+        notes += [f"{d.ing.name}: not counted, {other.ing.name} has its pages" for d, other in self.same_pages()]
         return "\n".join([line + left_out] + notes), warning
 
     def runsheet_opts(self, s: Settings) -> RunSheetOpts:
@@ -1470,7 +1505,7 @@ class OutputPolicy:
 
     @staticmethod
     def left_out(job: Job) -> str:
-        """Why the job can't have this output, in words for the batch's summary ("no transcript PDF among the
+        """Why the job can't have this output, in words for the batch's summary ("no transcript (PDF or .txt) among the
         inputs"); "" when it can."""
         return ""
 
@@ -1508,7 +1543,7 @@ class InvoicePolicy(OutputPolicy):
             return ""
         if job.transcript_pages() or job.pages_typed():
             return "the Pages field says 0"
-        return "no transcript PDF, and no pages typed in Est. number of pages"
+        return "no transcript (PDF or .txt), and no pages typed in Est. number of pages"
 
     @staticmethod
     def problems(job: Job) -> list[str]:
@@ -1524,7 +1559,7 @@ class RunSheetPolicy(OutputPolicy):
     @staticmethod
     def left_out(job: Job) -> str:
         if not job.transcript_pages():
-            return "no transcript PDF among the inputs"
+            return "no transcript (PDF or .txt) among the inputs"
         return "a case one reporter wrote" if job.runsheet_unneeded else ""
 
     @staticmethod
@@ -1700,7 +1735,9 @@ def job_origin(job: Job) -> dict:
     if waiting and not job.old_places and job.portions is not None:
         choices["portions"] = _rows_with_covers(job)
     kept = _kept_from_record(job)
+    texts = _texts_of(job)
     return {"sources": [d.path for d in job.docs if d.path],
+            **({"texts": texts} if texts else {}),
             "job": {**choices,
                     "proc_touched": job.proc_touched, "att_touched": job.att_touched,
                     **({"not_ordered": sorted(job.not_ordered)} if job.not_ordered else {}),
@@ -1794,7 +1831,7 @@ def counts_covers(origin: dict) -> bool:
 def cover_note(docs: list[Doc]) -> str:
     """What a job opened again from a record that counted Min-U-Script covers says, when these documents have one; ""
     when they don't. Its past invoices and records keep what they say."""
-    transcripts = [d for d in docs if d.regex.doc_kind == "transcript" and d.ing.kind == "pdf"]
+    transcripts = [d for d in docs if d.is_transcript()]
     covers = sum(cover_pages(d.ing) for d in transcripts)
     if not covers:
         return ""
@@ -1836,6 +1873,67 @@ def _rows_with_covers(job: Job) -> list:
     return [(old_place(int(last)), keys, *more) for last, keys, *more in job.portions]
 
 
+SAME_WORDS = 0.6  # two pages are one when this share of their words is the same (real copies: 0.97 and up)
+SAME_SAMPLE = 5   # pages compared, spread over the run
+
+
+def _same_words(a, b) -> float:
+    """How alike two pages' words are (PageMark.words): the share of all their words they have both, 0 to 1."""
+    return len(a & b) / len(a | b) if a and b else 0.0
+
+
+def _same_run(doc: Doc, other: Doc, at: int) -> bool:
+    """doc's pages are other's from page `at` on: their words, on up to SAME_SAMPLE pages spread over the run, are
+    alike (the middle of their likenesses at least SAME_WORDS)."""
+    n = len(doc.ing.marks)
+    picks = sorted({round(k * (n - 1) / max(1, SAME_SAMPLE - 1)) for k in range(SAME_SAMPLE)})
+    alike = sorted(_same_words(doc.ing.marks[i].words, other.ing.marks[at + i].words) for i in picks)
+    return alike[len(alike) // 2] >= SAME_WORDS
+
+
+def same_pages_as(doc: Doc, docs: list[Doc]) -> Doc | None:
+    """The transcript among docs (those of a job whose pages are counted) that already has every page of doc, when one
+    of the two is an ASCII; None when none has. Its pages are doc's when, in a run of its pages, each says the same
+    words as doc's page at its place (_same_run, found from doc's wordiest page: anchor): whatever their printed
+    numbers, as the CAT software numbers each take from 1 and the day's draft renumbers them on, and two takes of one
+    reporter print the same numbers and initials on different pages. A longer one has a shorter one's pages (a day's
+    ASCII made from take files, or a take's PDF inside a day's ASCII); of two with the same pages the PDF has them, else
+    the one listed first. Two PDFs are counted as before, each, and so is a transcript with no words read."""
+    marks = doc.ing.marks
+    if not any(m.words for m in marks):
+        return None
+    pdf, n = doc.ing.kind == "pdf", len(marks)
+    anchor = max(range(n), key=lambda i: len(marks[i].words))
+    mine = list(enumerate(docs))
+    me = next(k for k, d in mine if d is doc)
+    for k, other in mine:
+        theirs, other_pdf = other.ing.marks, other.ing.kind == "pdf"
+        if other is doc or (pdf and other_pdf) or len(theirs) < n:
+            continue
+        if not any(_same_words(marks[anchor].words, theirs[at + anchor].words) >= SAME_WORDS
+                   and _same_run(doc, other, at) for at in range(len(theirs) - n + 1)):
+            continue
+        if len(theirs) > n or (other_pdf and not pdf) or (other_pdf == pdf and k < me):
+            return other
+    return None
+
+
+def transcript_files(paths: list[str], texts=()) -> list[str]:
+    """Those of a record's documents (their paths) that may be its transcripts: a PDF, and a text file the record names
+    among its ASCII transcripts (texts: Job.old_texts, file names; a record made before 2.19 names none). A record says
+    no more of a document away: an order letter saved as a PDF is taken for one too, and its count is kept until it is
+    back (MainWindow.open_past_job, Job.record_count_held, _all_back)."""
+    names = {t.lower() for t in texts}
+    return [p for p in paths if p.lower().endswith(".pdf") or Path(p).name.lower() in names]
+
+
+def _texts_of(job: Job) -> list[str]:
+    """The file names of a job's ASCII transcripts, for its record (job_origin's "texts"): those read, and those its
+    record named (still away, or gone for good: a name is all it is)."""
+    read = {Path(d.path).name for d in job.docs if d.path and d.is_transcript() and d.ing.kind != "pdf"}
+    return sorted(read | {t for t in job.old_texts if isinstance(t, str)})
+
+
 def documents_not_here(named: list[str], here: list[str]) -> list[str]:
     """Those of a record's documents (named: their paths) that none of `here` (Doc.key()s) is: the same path, else the
     same file name, as one may be dropped back from another folder. Each of `here` answers for one of them: two
@@ -1874,8 +1972,8 @@ def trial_day_only(job: Job, docs: list[Doc]) -> tuple[list[Doc], list[Doc]]:
 
 
 def _all_back(job: Job) -> bool:
-    """Every transcript the record of a job opened again counted is read: every PDF it was made from is here (see
-    documents_not_here), or the pages here, with the covers it counted, come to the day's pages as it counted them
+    """Every transcript the record of a job opened again counted is read: every PDF or .txt it was made from is here
+    (transcript_files, documents_not_here), or the pages here, with the covers it counted, come to the day's pages as it counted them
     (Job.old_total). A letter saved as a PDF may be away for good: the pages adding up say nothing is missing, and on a
     record that read its count (Job.old_count), more pages than it counted say a transcript got longer. A number
     typed says less of the pages read, so only pages coming to exactly that number count (14 typed says nothing of a
@@ -1885,10 +1983,10 @@ def _all_back(job: Job) -> bool:
     counted = job.transcript_pages() + (sum(cover_pages(d.ing) for d in job.transcripts()) if job.old_places else 0)
     if job.old_total and (counted == job.old_total or (job.old_count and counted > job.old_total)):
         return True
-    pdfs = [p for p in job.old_sources if p.lower().endswith(".pdf")]
-    if not pdfs:
+    files = transcript_files(job.old_sources, job.old_texts)
+    if not files:
         return not job.old_total
-    return not documents_not_here(pdfs, [d.key() for d in job.docs])
+    return not documents_not_here(files, [d.key() for d in job.docs])
 
 
 def in_record_order(job: Job) -> bool:
@@ -2101,6 +2199,7 @@ def put_back_orders(jobs: list[Job], origin: dict, s: Settings) -> list[Job]:
             job.case.fields[key] = FieldState(value, SRC_USER, 1.0, [value] if value else [])
         others = {d.key().lower() for j in jobs if j is not job for d in j.docs}
         job.old_sources = [p for p in _paths_of(row.get("old_sources")) or sources if p.lower() not in others]
+        job.old_texts = _paths_of(origin.get("texts"))
         runs = row.get("portions")
         if isinstance(runs, list) and all(isinstance(r, list) and len(r) in (2, 3) and isinstance(r[0], int)
                                           and isinstance(r[1], list) for r in runs):
@@ -2268,6 +2367,7 @@ def job_from_origin(origin: dict, s: Settings, split_rule: str = "") -> Job:
     job.old_places = counts_covers(origin)
     # (a record made while a document was away says what the record before it said: _kept_from_record, job_origin)
     job.old_sources = _paths_of(choices.get("old_sources")) or _paths_of(origin.get("sources"))
+    job.old_texts = _paths_of(origin.get("texts"))
     # (a trial's day alone: its list names other days' documents, and their corrected takes go by path only; those it
     # read are its own, known by name too)
     job.old_fixes_exact = choices.get("trial_day") is True
@@ -2501,7 +2601,7 @@ def _all_dates(case: CaseInfo, job: Job) -> None:
 
 
 def _all_pages(case: CaseInfo, job: Job) -> None:
-    """A job with transcript PDFs takes its Est. number of pages from them (SRC_PDF, the "PDF" badge), never
+    """A job with transcripts (PDF or ASCII) takes its Est. number of pages from them (SRC_PDF, the "PDF" badge), never
     from a number in a document's words: every page of the transcripts of the job (days, volumes) added up,
     whoever wrote them, without the word index. Each attorney's minute agreement then shows the pages that
     attorney ordered (Job.ordered_pages) and the invoice bills the user's own pages of them (Job.invoice_pages;
@@ -2552,8 +2652,8 @@ def group(docs: list[Doc], s: Settings, jobs: list[Job] | None = None) -> list[J
                 # (rows taken from a job opened again, its transcripts not read: what its record said goes with them,
                 # and rows still in old places are still to be moved)
                 if job.portions is None and not job.old_places and (other.portions is not None or not job.old_sources):
-                    job.old_places, job.old_total, job.old_count, job.old_sources = (
-                        other.old_places, other.old_total, other.old_count, other.old_sources)
+                    job.old_places, job.old_total, job.old_count, job.old_sources, job.old_texts = (
+                        other.old_places, other.old_total, other.old_count, other.old_sources, other.old_texts)
                 for name in ("invoice_email", "invoice_index", "index_on_typed", "invoice_show", "portions",
                              "runsheet_to"):
                     if getattr(job, name) is None:

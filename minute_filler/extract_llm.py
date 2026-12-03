@@ -14,9 +14,10 @@ import re
 from datetime import date
 
 from .extract_regex import (COURTS, DELIVERY_WORDS, MONTH_RE, MONTHS, PHONE_RE, PLACEHOLDER_RE, RegexExtractor,
-                            dedupe_attorneys, find_dates, fmt_date, fmt_phone, looks_like_transcript,
-                            mentions_reporter, norm_index, normalize_caption, smart_title, tidy_name, title_pages)
+                            dedupe_attorneys, find_dates, fmt_date, fmt_phone, mentions_reporter,
+                            norm_index, normalize_caption, smart_title, tidy_name)
 from .ingest import Ingested
+from .layout import looks_like_transcript, title_pages
 from .models import Attorney, Extraction, PROC_TYPES, SRC_AI, join_names, split_names
 from .settings import Settings
 
@@ -244,10 +245,11 @@ class OllamaExtractor:
         that isn't JSON is asked for again with the schema; an Ollama that doesn't answer (a timeout, a
         connection error) is not asked twice, which would take twice the AI timeout."""
         text = ing.text.strip()
-        if ing.kind == "pdf":  # a transcript's title page(s) carry everything
+        transcript = ing.kind == "pdf" or ing.has_pages  # (an ASCII transcript is read as its PDF would be)
+        if transcript:  # a transcript's title page(s) carry everything
             text = title_pages(text)
-        kind = {"email": "an e-mail", "image": "OCR text of a photographed court document",
-                "pdf": "text of a court document"}.get(ing.kind, "free text")
+        kind = ("text of a court document" if transcript else
+                {"email": "an e-mail", "image": "OCR text of a photographed court document"}.get(ing.kind, "free text"))
         images = None
         if not text and ing.images:
             kind, images, text = "an image of a court document", ing.images[:1], "(see image)"
@@ -266,17 +268,18 @@ class OllamaExtractor:
                 raise
             data = parse_json(self.client.chat(format=SCHEMA, **base).message.content)
         # a model that read the picture itself can't be checked against any text
-        return self._to_extraction(data, None if images else text, ing.kind)
+        return self._to_extraction(data, None if images else text, ing.kind, ing.has_pages)
 
     # ------------------------------------------------------------ validate
-    def _to_extraction(self, d: dict, source_text: str | None, kind: str = "text") -> Extraction:
+    def _to_extraction(self, d: dict, source_text: str | None, kind: str = "text", paged: bool = False) -> Extraction:
         """Validates the model's reply. Small models don't always keep to the template, so any
         value may have the wrong type. With source_text=None nothing can be checked against it.
 
         kind is the input's Ingested.kind. Whether the model may tick an attorney as the orderer (its
         is_requester) follows Settings.ai_ticks: "text" (the default) only for an e-mail or pasted text
-        (kind "email" or "text", and not a transcript saved as text; a transcript or a photo lists who
-        appeared, not who ordered), "never" not at all, "any" from every input.
+        (kind "email" or "text", and not a transcript saved as text: one whose pages were counted, paged, or whose
+        lines are numbered; a transcript or a photo lists who appeared, not who ordered), "never" not at all, "any"
+        from every input.
 
         The source is cleaned as the rules clean it (RegexExtractor._clean: dashes, ligatures, OCR digits),
         so that '712345–2021' in the text confirms the model's '712345/2021'.
@@ -290,7 +293,7 @@ class OllamaExtractor:
         src_lower = (source_text or "").lower()
         src_digits = re.sub(r"\D", "", src_lower)
         may_tick = self.s.ai_ticks == "any" or (self.s.ai_ticks == "text" and kind in ("email", "text")
-                                                and not looks_like_transcript(source_text or ""))
+                                                and not paged and not looks_like_transcript(source_text or ""))
 
         def seen(v: str) -> bool:
             """Loose check that a value really appears in the source (guards against inventions)."""

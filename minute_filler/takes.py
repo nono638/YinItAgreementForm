@@ -7,6 +7,10 @@ Plaintiff - Direct", "Proceedings"), kept as printed: who was on the stand is no
 laid out differently from one transcript to the next). The word index printed after the transcript (the
 concordance, "1:360/25") is left out: its pages are not counted or billed.
 
+The pages are read from a transcript PDF (read_pages, by where the lines stand on each page) or from the ASCII
+.txt the CAT software exports (read_text_pages: pages between form feeds, the margins above and below the
+numbered lines); what a page says about itself is read the same way from both (_mark).
+
 A page whose initials were misread, or that has none, can put pages in the wrong take: the user corrects where
 a take ends (fix_marks, moved_end), and the corrections count wherever the initials do.
 
@@ -14,10 +18,10 @@ The title page lists the reporters by name ("DANA SMITH / Senior Court Reporters
 initials can usually be turned into a name.
 
 An unnumbered Min-U-Script cover before the title page is not a page of the transcript (the user, 2026-11-06): it
-is taken out once, where a PDF is read (without_cover, ingest._read_pdf), so that no reading of the pages has to
-remember to skip it. A plain typed cover is a page, and still counts.
+is taken out once, where a transcript is read (without_cover, ingest.count_transcript), so that no reading of the
+pages has to remember to skip it. A plain typed cover is a page, and still counts.
 
-Page numbers are shown as read from the PDFs, never worked out from a count (numbers_known, run_numbers); a run
+Page numbers are shown as read from the pages, never worked out from a count (numbers_known, run_numbers); a run
 without any says its place among the pages instead (place_words, counted_words).
 """
 from __future__ import annotations
@@ -26,19 +30,22 @@ import math
 import re
 from dataclasses import dataclass, field, replace
 
+from .layout import MARGIN
+
 TOP, BOTTOM, HEAD = 0.12, 0.88, 0.075  # page margins, as parts of the page height
 _INITIALS = re.compile(r"^[A-Za-z]{2,3}$")
 # characters a workbook cell can't hold, which a PDF's text can have: left out of the running heads the run sheet
 # writes (one in a cell and Excel refuses the file)
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _NUMBER = re.compile(r"^\d{1,5}$")
+_WORD = re.compile(r"[a-z]{3,}")  # a page's words (PageMark.words)
 _INDEX_REF = re.compile(r"\b\d{1,2}:\d{1,5}/\d{1,2}\b")  # the word index: "1:360/25"
 _PAGE_LINE = re.compile(r"\b\d{1,5}:\d{1,2}\b")          # and "394:18"
 # a time of day, not a reference: "9:10 a.m.", "at 9:10", "about 9:10"
 _TIME_AFTER = re.compile(r"(?i)^\s*(?:[ap]\.?\s?m\b|o'clock)")
 _TIME_BEFORE = re.compile(r"(?i)\b(?:at|about|around|until|till|by|from|to|between)\s+$")
 # a transcript's line number at the left edge ("1", "1    THE COURT:"); an index entry is "1 (5) 312:4;..."
-_LEFT_NUMBER = re.compile(r"(?m)^[ \t]{0,4}(\d{1,2})(?:[ \t]+(?!\(\d+\))\S|[ \t]*$)")
+_LEFT_NUMBER = re.compile(r"(?m)^" + MARGIN + r"(\d{1,2})(?:[ \t]+(?!\(\d+\))\S|[ \t]*$)")
 LINE_NUMBERS = 8  # this many in a row (1, 2, 3...) at the left edge: a page of the transcript, not of its index
 # The letters a name can carry after a comma ("SAM POE, DPM", "Pat Roe, Ph.D."), each as it is written:
 # extract_regex.smart_title keeps them so ("Dpm" would be wrong)
@@ -147,6 +154,9 @@ class PageMark:
     number: int | None = None  # the printed page number
     initials: str = ""         # the reporter's initials, lower case ("" when not found)
     head: str = ""             # the running head ("J. Doe - Plaintiff - Direct", "Proceedings")
+    # its words of 3 letters or more, lower case: what tells two pages printing the same number and initials apart
+    # (the CAT software numbers each take from 1: batch.same_pages_as). Empty for a page read before 2.19.
+    words: frozenset = field(default=frozenset(), compare=False, repr=False)
 
 
 @dataclass
@@ -182,32 +192,51 @@ def _lines(page) -> list[tuple[float, float, str, float]]:
     return sorted(out)
 
 
-def _page_number(lines: list, h: float, w: float) -> int | None:
-    """The printed page number: a number alone on its line at the top of the page, else at the foot. A number
-    up to 25 at the left edge is a line number ("1" of the first line, "25" of the last), not the page's. A page
-    printing 0 there gives 0 (its real number is in its running head, if anywhere: _head_number): the 0 is picked
-    here, not filtered out with the candidates, or a line number would be taken in its place."""
-    top = [(y0, t) for y0, y1, t, x0 in lines if y1 < TOP * h and _NUMBER.match(t)]
-    foot = [(y0, t) for y0, y1, t, x0 in lines if y0 > BOTTOM * h and _NUMBER.match(t)]
-    line_no = {(y0, t) for y0, y1, t, x0 in lines if x0 < 0.2 * w and _NUMBER.match(t) and int(t) <= 25}
+# A page's lines in its top or foot margin, top to bottom, as (text, a line number of the transcript's): what the page
+# says about itself is read from those alone (_mark), whichever file the page comes from (_read_page for a PDF,
+# _read_text_page for an ASCII)
+Zone = list[tuple[str, bool]]
+
+
+def _page_number(top: Zone, foot: Zone) -> int | None:
+    """The printed page number: a number alone on its line at the top of the page, else at the foot. A line number
+    ("1" of the first line, "25" of the last) is not the page's. A page printing 0 there gives 0 (its real number is
+    in its running head, if anywhere: _head_number): the 0 is picked here, not filtered out with the candidates, or a
+    line number would be taken in its place."""
+    top_nos = [(t, line_no) for t, line_no in top if _NUMBER.match(t)]
+    foot_nos = [(t, line_no) for t, line_no in foot if _NUMBER.match(t)]
+    own = lambda nos: [t for t, line_no in nos if not line_no]
     # the topmost one at the top, the lowest one at the foot
-    for found, pick in (([c for c in top if c not in line_no], min), ([c for c in foot if c not in line_no], max),
-                        (top, min), (foot, max)):
+    for found, pick in ((own(top_nos), 0), (own(foot_nos), -1),
+                        ([t for t, _ in top_nos], 0), ([t for t, _ in foot_nos], -1)):
         if found:
-            return int(pick(found)[1])
+            return int(found[pick])
     return None
 
 
-def _head_number(lines: list, h: float) -> int | None:
+def _head_number(head: list[str]) -> int | None:
     """The number at the end of a line of the running head ("Proceedings 151"), for a page that prints 0 where its
     number goes; None when none is there. Not a number that is the head's own ("VOLUME 3", "DAY 2", "No. 5", a date),
     nor 0. Only a candidate: heads end in all sorts of numbers ("Proceedings 2026", "Docket 12345", "Juror 9"), so it
     becomes the page's number only where it goes on from the pages around it (_numbers_in_heads)."""
-    for y0, _y1, t, _x in lines:
-        m = _HEAD_NUMBER.search(t) if y0 < HEAD * h else None
+    for t in head:
+        m = _HEAD_NUMBER.search(t)
         if m and not _HEAD_OWN.search(t[:m.start()]):
             return int(m.group()) or None
     return None
+
+
+def _mark(top: Zone, foot: Zone, head: list[str], head_lines: list[str] | None = None) -> tuple[PageMark, bool,
+                                                                                               int | None]:
+    """What a page says about itself, from the lines of its top and foot margins and of its running head (each top to
+    bottom): its PageMark (the printed number, the initials alone on their line at the foot, or else at the top, and
+    the running head), whether it prints 0 where its number goes, and then the number in its head (read from
+    head_lines when given: an ASCII's head lines whole, "Proceedings 151", where head has them cut apart)."""
+    printed = _page_number(top, foot)
+    mark = PageMark(printed or None)
+    mark.initials = next((t.lower() for t, _ in reversed(top + foot) if _INITIALS.match(t)), "")
+    mark.head = " ".join(t for t in head if not _NUMBER.match(t) and not _INITIALS.match(t)).strip()
+    return mark, printed == 0, _head_number(head if head_lines is None else head_lines) if printed == 0 else None
 
 
 def scan_page(page) -> PageMark:
@@ -217,19 +246,39 @@ def scan_page(page) -> PageMark:
 
 
 def _read_page(page) -> tuple[PageMark, bool, int | None]:
-    """scan_page's PageMark, whether the page prints 0 where its number goes, and then the number in its head."""
-    h = page.rect.height or 792
+    """_mark for a PDF page, its margins found by where the lines stand: the top TOP of the page's height, the foot
+    below BOTTOM, the running head above HEAD. A number up to 25 at the left edge is a line number."""
+    h, w = page.rect.height or 792, page.rect.width or 612
     lines = _lines(page)
-    printed = _page_number(lines, h, page.rect.width or 612)
-    mark = PageMark(printed or None)
-    # the initials: alone on their line, at the foot of the page (or at the top)
-    for y0, y1, t, _x in sorted(lines, key=lambda l: -l[0]):
-        if (y0 > BOTTOM * h or y1 < TOP * h) and _INITIALS.match(t):
-            mark.initials = t.lower()
-            break
-    mark.head = " ".join(t for y0, y1, t, _x in lines if y0 < HEAD * h and not _NUMBER.match(t)
-                         and not _INITIALS.match(t)).strip()
-    return mark, printed == 0, _head_number(lines, h) if printed == 0 else None
+    line_no = lambda t, x0: x0 < 0.2 * w and bool(_NUMBER.match(t)) and int(t) <= 25
+    top = [(t, line_no(t, x0)) for y0, y1, t, x0 in lines if y1 < TOP * h]
+    foot = [(t, line_no(t, x0)) for y0, y1, t, x0 in lines if y0 > BOTTOM * h]
+    return _mark(top, foot, [t for y0, _y1, t, _x in lines if y0 < HEAD * h])
+
+
+# what stands between two things on one line of an ASCII: a running head and the page's number ("Proceedings      45")
+_WIDE_GAP = re.compile(r"\s{3,}")
+TEXT_MARGIN_LINES = 3  # an ASCII page without line numbers (the word index): its first and last lines are its margins
+
+
+def _read_text_page(text: str) -> tuple[PageMark, bool, int | None]:
+    """_mark for a page of an ASCII transcript: its top margin is what stands above its first numbered line, its foot
+    what stands below its last (its first is line 1: a page number at the left above it is no line number; on a page
+    without line numbers, its first and last TEXT_MARGIN_LINES lines are its margins). A line of the margin holding
+    two things far apart is two lines, as a PDF's would be: "Proceedings      45" is the head and the page's number.
+    The running head is the top margin's text."""
+    lines = [l for l in text.split("\n") if l.strip()]
+    numbered = [(i, int(m.group(1))) for i, l in enumerate(lines) if (m := _LEFT_NUMBER.match(l))]
+    if numbered:
+        first = next((i for i, n in numbered if n == 1), numbered[0][0])
+        top, foot = lines[:first], lines[numbered[-1][0] + 1:]
+    else:
+        n = min(TEXT_MARGIN_LINES, len(lines) // 2)
+        top, foot = lines[:n], lines[len(lines) - n:] if n else []
+    parts = lambda zone: [p for l in zone for p in _WIDE_GAP.split(l.strip()) if p]
+    top_parts = parts(top)
+    return _mark([(t, False) for t in top_parts], [(t, False) for t in parts(foot)], top_parts,
+                 [" ".join(l.split()) for l in top])
 
 
 def is_index_page(text: str) -> bool:
@@ -275,7 +324,7 @@ def has_line_numbers(text: str) -> bool:
 
 @dataclass
 class PageFacts:
-    """What one PDF page says, read once for every reading of the page count (count_pages)."""
+    """What one page says (of a PDF or an ASCII), read once for every reading of the page count (count_pages)."""
     mark: PageMark
     lined: bool = False  # a transcript's line numbers down its left edge (has_line_numbers)
     index: bool = False  # it looks like the word index (is_index_page)
@@ -289,20 +338,58 @@ class PageFacts:
 
 def read_pages(doc) -> list[PageFacts]:
     """The facts of every page of a PDF, the word index's too."""
-    facts = []
-    for page in doc:
-        text = page.get_text()
-        lined = has_line_numbers(text)
-        index = not lined and is_index_page(text)  # (a page with line numbers is never the index)
-        top = "\n".join([l.strip() for l in text.splitlines() if l.strip()][:6]) if index else ""
-        # a scanned page has no text either, but it is a page of the transcript: taken for blank, the scanned
-        # pages after a typed cover page would all be left out of the count
-        blank = len(text.strip()) < 20 and not page.get_images()
-        mark, zero, head_number = _read_page(page)
-        facts.append(PageFacts(mark, lined, index, blank, top, _BRAND in text.lower(), bool(_CAPTION.search(text)),
-                               zero, head_number))
+    # (a scanned page has no text either, but it is a page of the transcript: taken for blank, the scanned pages after
+    # a typed cover page would all be left out of the count)
+    facts = [_facts(page.get_text(), _read_page(page), lambda page=page: bool(page.get_images())) for page in doc]
     _numbers_in_heads(facts)
     return facts
+
+
+def read_text_pages(text: str) -> list[PageFacts]:
+    """The facts of every page of an ASCII transcript (text_pages), as read_pages gives a PDF's."""
+    facts = [_facts(page, _read_text_page(page)) for page in text_pages(text)]
+    _numbers_in_heads(facts)
+    return facts
+
+
+def _facts(text: str, read: tuple[PageMark, bool, int | None], picture=lambda: False) -> PageFacts:
+    """One page's PageFacts from its text and what it says about itself (_mark's three: its PageMark, whether it
+    prints 0 where its number goes, the number in its head). picture: whether it holds a picture (a scan), asked
+    only of a page with next to no text."""
+    lined = has_line_numbers(text)
+    index = not lined and is_index_page(text)  # (a page with line numbers is never the index)
+    top = "\n".join([l.strip() for l in text.splitlines() if l.strip()][:6]) if index else ""
+    blank = len(text.strip()) < 20 and not picture()
+    mark, zero, head_number = read
+    mark.words = frozenset(_WORD.findall(text.lower()))
+    return PageFacts(mark, lined, index, blank, top, _BRAND in text.lower(), bool(_CAPTION.search(text)), zero,
+                     head_number)
+
+
+def text_pages(text: str) -> list[str]:
+    """An ASCII transcript's pages: between its form feeds, as the CAT software writes them (after each page, or before
+    each), the empty ones at either end left out. One written without form feeds is cut where its line numbers start again at 1, a page's initials (alone
+    on their line after its last numbered line) kept with it and what follows them (the next page's number and running
+    head) going with the next."""
+    if "\f" in text:
+        pages = text.split("\f")
+        while len(pages) > 1 and not pages[-1].strip():
+            pages.pop()
+        while len(pages) > 1 and not pages[0].strip():
+            pages.pop(0)
+        return pages
+    lines = text.split("\n")
+    cuts, last = [0], None  # (last: the line of the last line number seen)
+    for i, line in enumerate(lines):
+        m = _LEFT_NUMBER.match(line)
+        if not m:
+            continue
+        if int(m.group(1)) == 1 and last is not None and int(_LEFT_NUMBER.match(lines[last]).group(1)) > 1:
+            between = range(last + 1, i)
+            signed = [j for j in between if _INITIALS.match(lines[j].strip())]
+            cuts.append(signed[-1] + 1 if signed else last + 1)
+        last = i
+    return ["\n".join(lines[a:b]) for a, b in zip(cuts, cuts[1:] + [len(lines)])]
 
 
 def _continues(n: int, low: tuple[int, int] | None, high: tuple[int, int] | None) -> bool:
@@ -383,7 +470,7 @@ def _scan(facts: list[PageFacts]) -> list[PageMark]:
 
 # ------------------------------------------------------------------ the page count, read several ways
 
-INDEX_SHARE, INDEX_MIN = 0.25, 5  # the word index is at most a quarter of the PDF, or 5 pages for a short one
+INDEX_SHARE, INDEX_MIN = 0.25, 5  # the word index is at most a quarter of the file, or 5 pages for a short one
 SEPARATORS = 2  # blank pages between the transcript and its word index that the walk from the end steps over
 # the readings of the page count, in the order a tie between them is settled (see count_pages)
 READINGS = {"scan": "reading the pages up to the word index", "lines": "the pages with line numbers",
@@ -394,11 +481,11 @@ READINGS = {"scan": "reading the pages up to the word index", "lines": "the page
 class PageCount:
     """A transcript's own pages (without the word index), and how sure the reading of them is.
 
-    Four readings of the PDF are compared (READINGS): the pages up to the first one that looks like the index
+    Four readings of the file (a PDF or an ASCII) are compared (READINGS): the pages up to the first one that looks like the index
     (_scan), the last page with a transcript's line numbers, the index found by walking back from the last page,
     and the last page whose printed number follows the first one's (378 on the first page, so 460 on the 83rd).
     A reading that can't tell (a scan has no text, a transcript without printed numbers) has no say. Blank pages
-    at the end of the PDF are neither the transcript nor its index."""
+    at the end of the file are neither the transcript nor its index."""
     pages: int
     index_pages: int = 0              # the pages after the transcript (the word index): not written nor billed
     first: int | None = None          # the printed numbers of its first and last page ("378", "460")
@@ -413,7 +500,7 @@ class PageCount:
 
 
 def index_limit(page_count: int) -> int:
-    """The most pages the word index can take: a quarter of the PDF, or INDEX_MIN for a short one."""
+    """The most pages the word index can take: a quarter of the file, or INDEX_MIN for a short one."""
     return max(math.ceil(INDEX_SHARE * page_count), INDEX_MIN)
 
 
@@ -432,9 +519,11 @@ def _index_run(facts: list[PageFacts]) -> int:
     return most
 
 
-def count_pages(facts: list[PageFacts], page_count: int | None = None, cover: int = 0) -> PageCount:
+def count_pages(facts: list[PageFacts], page_count: int | None = None, cover: int = 0,
+                what: str = "PDF") -> PageCount:
     """Reads the transcript's own pages four ways (see PageCount) and reconciles them. cover: the Min-U-Script cover
-    left out of facts (without_cover), still one of the PDF's pages when its share for the index is worked out.
+    left out of facts (without_cover), still one of the PDF's pages when its share for the index is worked out. what:
+    the file the pages come from, as the warnings name it ("PDF", or "file" for an ASCII transcript).
 
     The count that most readings give wins, among those that leave the index no more than index_limit() of the
     pages (blank pages at the end left out); a tie goes to the scan's count, then to the reading listed first in
@@ -498,7 +587,7 @@ def count_pages(facts: list[PageFacts], page_count: int | None = None, cover: in
     if not best:  # nothing but readings that leave the index too much: every page, checked
         out.pages, out.how, out.index_pages = room, "pdf", 0
         out.others = sorted(votes)
-        out.warning = ("⚠ the readings of the PDF leave more than a quarter of it to the word index: every page "
+        out.warning = (f"⚠ the readings of the {what} leave more than a quarter of it to the word index: every page "
                        "is counted, check the count")
         out.confidence = 0.55
         return out
@@ -512,20 +601,20 @@ def count_pages(facts: list[PageFacts], page_count: int | None = None, cover: in
             and best - 1 in follow:
         out.first, out.last = facts[0].mark.number, facts[best - 1].mark.number
     rival = [n for n in out.others if len(votes[n]) >= 2 or n in passing]
-    # (the user, 2026-10-30: every count says whose pages): a PDF's count is its "total pages"
+    # (the user, 2026-10-30: every count says whose pages): a PDF's (or an ASCII's) count is its "total pages"
     if best not in passing:
-        out.warning = (f"⚠ {out.index_pages} of the PDF's {room + cover} total pages were taken for the word index, "
+        out.warning = (f"⚠ {out.index_pages} of the {what}'s {room + cover} total pages were taken for the word index, "
                        f"more than a quarter: check the count"
                        + (f" (another reading gives {rival[0]})" if rival else ""))
     elif any(len(votes[n]) >= 2 for n in out.others):
         other = next(n for n in out.others if len(votes[n]) >= 2)
-        too_much = "" if other in passing else "; that leaves more than a quarter of the PDF to the index"
-        out.warning = (f"⚠ the PDF reads as {best} total pages ({READINGS[out.how]}) or {other} "
+        too_much = "" if other in passing else f"; that leaves more than a quarter of the {what} to the index"
+        out.warning = (f"⚠ the {what} reads as {best} total pages ({READINGS[out.how]}) or {other} "
                        f"({READINGS[votes[other][0]]}{too_much}): check the count")
     elif "scan" in readings and out.how != "scan":
         scanned = readings["scan"]
         if scanned < best and _index_run(facts[scanned:best]) >= 2:  # (one exhibit list is no word index)
-            out.warning = (f"⚠ the PDF reads as {best} total pages ({READINGS[out.how]}) or {scanned} "
+            out.warning = (f"⚠ the {what} reads as {best} total pages ({READINGS[out.how]}) or {scanned} "
                            f"({READINGS['scan']}): pages in between look like the word index, check the count")
         else:
             why = ("the word index looked too long" if room - scanned > limit

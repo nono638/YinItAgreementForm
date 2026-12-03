@@ -55,7 +55,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .dates import us_date
-from .extract_regex import find_dates, norm_index, strip_line_numbers, title_page_count
+from .extract_regex import find_dates, norm_index
+from .layout import strip_line_numbers, title_page_count
 from .pdfout import safe_filename, unique_path
 from .log import error as log_error
 from .models import Attorney, CaseInfo
@@ -85,7 +86,7 @@ COLUMNS = [
 COL = {k: i + 1 for i, (k, *_rest) in enumerate(COLUMNS)}
 L = {k: chr(64 + i) for k, i in COL.items()}  # column letters
 GREEN, ORANGE, RED, BAND = "93C47D", "F6B26B", "EA9999", "E0F7FA"
-NO_RUNSHEET = "a run sheet needs a transcript PDF (its pages and the reporters' initials)"
+NO_RUNSHEET = "a run sheet needs a transcript, PDF or .txt (its pages and the reporters' initials)"
 NOT_FOUND = "reporter's initials not found"
 HAND = [k for k, _, hand, _ in COLUMNS if hand]  # the columns typed by hand
 _LOCK = threading.Lock()
@@ -242,8 +243,8 @@ class Found:
 # ------------------------------------------------------------------ transcripts -> rows
 
 def rows_from(ing, day: date | None, s: Settings, front: str = "", fixes: dict[int, str] | None = None) -> list[Row]:
-    """The run sheet rows of one transcript PDF: a row per take. ing: the ingested PDF (its page marks,
-    page count and text); day: the day the transcript is of; front: whose the pages before the first initials
+    """The run sheet rows of one transcript (PDF or ASCII): a row per take. ing: the ingested transcript (its page
+    marks, page count and text); day: the day the transcript is of; front: whose the pages before the first initials
     are, as the invoice counts them (batch.Doc.front: Job.front_owner's initials, or "none"; see
     takes.find_takes); fixes: the user's corrections of whose pages are whose (batch.Doc.fixes, see
     takes.fix_marks). The reporters are named as reporter_label says; Witness Start and End are the first and last
@@ -276,9 +277,9 @@ def cover_pages(ing) -> int:
 
 def title_page_texts(ing) -> list[str]:
     """The text of a transcript's title pages, its line numbers off and without a Min-U-Script cover before them
-    (extract_regex.title_page_count over the pages after it: the count with it, less one, is wrong on some, which
+    (layout.title_page_count over the pages after it: the count with it, less one, is wrong on some, which
     say more on the page after the cover than on the cover). Always one at least."""
-    title_text, _ = strip_line_numbers(ing.text)
+    title_text, _ = strip_line_numbers(ing.text, wide=True)  # (a transcript's pages: a PDF or an ASCII)
     pages = title_text.split("\f")[cover_pages(ing):] or [""]
     return pages[:title_page_count("\f".join(pages))]
 

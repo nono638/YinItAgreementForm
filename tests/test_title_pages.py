@@ -3,7 +3,8 @@ names told apart from street addresses in the appearances (fictional names)."""
 import pymupdf
 
 from minute_filler.batch import group, read_docs
-from minute_filler.extract_regex import RegexExtractor, strip_line_numbers, title_pages
+from minute_filler.extract_regex import RegexExtractor
+from minute_filler.layout import strip_line_numbers, title_pages
 from minute_filler.ingest import Ingested
 
 from helpers import PAT, best, pat_settings

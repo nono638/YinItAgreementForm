@@ -2,13 +2,12 @@
 
 Every finding is a Candidate with a confidence in [0, 1]; merge.py picks the
 winner and keeps the rest as alternatives for the user to choose from.
-The transcript layout helpers here (strip_line_numbers, title_page_count) are
-also used by runsheet.py and batch.py. A title page's APPEARANCES are read by
-appearances.py; the rules for telling two entries are one firm or person
+How a transcript's text is laid out (its line numbers, its title pages) is read by
+layout.py, a title page's APPEARANCES by appearances.py; the rules for telling two entries are one firm or person
 (dedupe_attorneys, same_entry, merge_entry) are also used by merge.py and batch.py.
 find_dates is shared as well (merge.same_value, fill.date_ranges, batch.py, runsheet.py), and so
-are DELIVERY_WORDS and looks_like_transcript (extract_llm.py), so that the rules and
-the AI's answer are read alike. The user's own index number patterns (Settings -> Reading documents -> Index numbers) are
+is DELIVERY_WORDS (extract_llm.py), so that the rules and the AI's answer are read alike.
+The user's own index number patterns (Settings -> Reading documents -> Index numbers) are
 checked by index_pattern_problem, which the Settings window shows, and tried by RegexExtractor as well as its own.
 """
 from __future__ import annotations
@@ -19,6 +18,7 @@ import unicodedata
 from datetime import date, timedelta
 
 from .ingest import Ingested
+from .layout import BARE_LINE_NOS, strip_line_numbers, title_page_count, title_pages
 from .log import log
 from .models import Attorney, Candidate, Extraction, SRC_PDF, SRC_REGEX, firm_key, join_names, to_int
 from .settings import Profile
@@ -193,6 +193,13 @@ DATE_JOIN_WORDS = r"(,|and|&|-|through|thru|to)"  # between the days of a list: 
 _FRACTION_UNIT = re.compile(r"\s*(?:day|hour|page|half|inch|of)s?\b", re.I)
 
 
+# The name the CAT software gives a take's ASCII: year, month, day, then the time it started ('26-06-03--10-15',
+# '24-10-30----11-04'). find_dates reads no date in it (the year comes first, and dashes run on after it). Only a
+# year from CAT_YEARS on is taken ('12-05-24--09-30' is May 24 in US order, no 2012 take), up to next year.
+CAT_YEARS = 2015
+CAT_FILE_NAME = re.compile(r"(?<![\d-])(\d{2})-(\d{2})-(\d{2})-{2,}(?:[01]\d|2[0-3])-?[0-5]\d(?!\d)")
+
+
 def find_dates(text: str, allow_yearless: bool = False) -> list[tuple[int, int, str]]:
     """Returns (start, end, M/D/YYYY) for every date in text, in order ('Sept. 14, 2026', '9/14/26').
 
@@ -232,93 +239,6 @@ def find_dates(text: str, allow_yearless: bool = False) -> list[tuple[int, int, 
                 found.append((start, end, v))
     found.sort()
     return found
-
-
-# ------------------------------------------------------- transcript layout
-
-# A transcript's line number at the left margin: " 1    SUPREME COURT ..." or a number on a line of its own.
-_LINE_NO = re.compile(r"^[ \t]{0,4}(\d{1,2})(?:[ \t]{2,}(?=\S)|[ \t]*$)")
-# Signs read by title_page_count: the title says it goes on ("Appearances continued", "continued on the
-# next page"); someone speaks (THE COURT:, MR. POE:, a Q or A line), so the proceedings have begun; a page
-# lists counsel (Esq., "Attorneys for", "BY:").
-_CONTINUES = re.compile(r"(?i)\b(?:title|appearances?|caption)\b[^\n]{0,40}\bcontinue[sd]?\b|"
-                        r"\bcontinue[sd]?\s+on\s+(?:the\s+)?(?:next|following)\s+page")
-_SPEAKER = re.compile(r"(?m)^\s*(?:\d{1,2}\s+)?(?:(?:THE\s+(?:COURT|WITNESS|CLERK|DEFENDANT|PLAINTIFF)|"
-                      r"(?:MR|MS|MRS|DR)\.\s+[A-Z][A-Za-z'\- ]*|COURT\s+OFFICER)\s*:|[QA][.:]?[ \t]{2,}\S)")
-_COUNSEL = re.compile(r"(?im)\besq\b|\battorneys?\s+for\b|^\s*(?:\d{1,2}\s+)?by\s*:")
-
-
-def strip_line_numbers(text: str) -> tuple[str, bool]:
-    """Removes the line numbers some transcripts print in front of the text of each line ("17    SMITH LAW
-    GROUP"; with a single space, as OCR reads a page: _strip_ocr_line_numbers), so that the rules see the
-    text alone. Returns (text, True) when the lines were numbered that way; text whose numbers stand on lines
-    of their own, or that has none, comes back unchanged with False."""
-    lines = text.split("\n")
-    hits = [(i, m) for i, l in enumerate(lines) if (m := _LINE_NO.match(l))]
-    nums = [int(m.group(1)) for _, m in hits]
-    counted = any(nums[k:k + 5] == [1, 2, 3, 4, 5] for k in range(len(nums)))
-    if not counted or not any(m.end() < len(lines[i]) for i, m in hits):
-        return _strip_ocr_line_numbers(lines)
-    for i, m in hits:
-        lines[i] = lines[i][m.end():]
-    return "\n".join(lines), True
-
-
-# A transcript's line numbers on lines of their own, as PDF text often comes out: "1\n2\n3\n"
-_BARE_LINE_NOS = re.compile(r"(?m)^\s*1\s*\n\s*2\s*\n\s*3\s*\n")
-
-
-def looks_like_transcript(text: str) -> bool:
-    """The text has a transcript's numbered lines, in front of the text or on lines of their own. Used where
-    the document's kind isn't known, such as a .txt transcript the AI reads (extract_llm)."""
-    return strip_line_numbers(text)[1] or bool(_BARE_LINE_NOS.search(text))
-
-
-# A line number followed by one space, as text recognition (OCR) reads a numbered page: "9 COUNSEL & COUNSEL"
-_OCR_LINE_NO = re.compile(r"^[ \t]{0,4}(\d{1,2})(?:[ \t]+(?=\S)|[ \t]*$)")
-
-
-def _strip_ocr_line_numbers(lines: list[str]) -> tuple[str, bool]:
-    """strip_line_numbers for numbers followed by a single space ("9 COUNSEL & COUNSEL, LLP"). A street number
-    looks the same ("12 Court Street"), so a number is only taken for the line's when the page counts 1, 2, 3,
-    4, 5 that way and the number goes on from the last one taken (by 1 to 4, from 1 on each page, up to 28)."""
-    hits = [(i, int(m.group(1)), m) for i, l in enumerate(lines) if (m := _OCR_LINE_NO.match(l))]
-    nums = [n for _, n, _ in hits]
-    if not any(nums[k:k + 5] == [1, 2, 3, 4, 5] for k in range(len(nums))):
-        return "\n".join(lines), False
-    out, last, taken = list(lines), 0, 0
-    page_starts = {i for i, l in enumerate(lines) if "\f" in l}
-    hit_at = {i: (n, m) for i, n, m in hits}
-    for i, l in enumerate(lines):
-        if i in page_starts:
-            last = 0
-        if i in hit_at:
-            n, m = hit_at[i]
-            if 0 < n - last <= 4 and n <= 28:
-                out[i] = l[m.end():]
-                last, taken = n, taken + (m.end() < len(l))
-    if taken < 5:  # (numbers on lines of their own, or no numbering: nothing to remove)
-        return "\n".join(lines), False
-    return "\n".join(out), True
-
-
-def title_page_count(text: str) -> int:
-    """How many pages the title of a transcript takes: its first page, plus the pages after it while the
-    title goes on (more appearances than fit on one page). A page belongs to the title when the page before
-    says so ("Title continues on next page") or when it lists counsel and nobody speaks on it yet.
-    `text` has its pages separated by form feeds ("\\f"), as ingest gives them."""
-    pages = text.split("\f")
-    count = 1
-    for prev, page in zip(pages, pages[1:]):
-        if _SPEAKER.search(page) or not (_CONTINUES.search(prev) or _COUNSEL.search(page)):
-            break
-        count += 1
-    return count
-
-
-def title_pages(text: str) -> str:
-    """The title of a transcript (see title_page_count), its pages joined."""
-    return "\n\n".join(text.split("\f")[:title_page_count(text)])
 
 
 # --------------------------------------------------------------- extractor
@@ -470,8 +390,13 @@ class RegexExtractor:
     Every finding is added with a confidence, so that a labelled index number outranks a stray one
     and merge.py can offer the runners-up as alternatives. The reporter's own e-mail, phone and name
     (the Profile) are never taken for the attorney's. extract() also keeps per-document facts on self
-    (kind, is_invoice, is_transcript, is_caption_doc) for the field methods, so call it once per
+    (kind, paged, is_invoice, is_transcript, is_caption_doc) for the field methods, so call it once per
     document, not from two threads at once.
+
+    kind is the file's (Ingested.kind: pdf, image, email, text). is_writing says which rules read it: an e-mail or a
+    note is read loosely (dates without a year, lowercase names, the speed asked for), a court document strictly. A
+    transcript saved as an ASCII .txt whose pages were counted (paged, Ingested.has_pages) is read as its PDF would
+    be; any other text file, numbered lines and all (an e-mail quoting a page, a numbered list), stays writing.
     """
     def __init__(self, profile: Profile | None = None, title_case: bool = True, index_patterns_=()):
         """profile: the reporter's own details, which are skipped when reading attorneys.
@@ -486,7 +411,14 @@ class RegexExtractor:
         self.own_phones = {re.sub(r"\D", "", self.profile.phone or "")[-10:]} - {""}
         # per-document facts, set by extract() (a field method called on its own sees no document)
         self.kind = ""
+        self.paged = False  # its pages were counted (Ingested.has_pages): a PDF, or a transcript's ASCII
         self.is_invoice = self.is_transcript = self.is_caption_doc = False
+
+    @property
+    def is_writing(self) -> bool:
+        """An e-mail or a note, read loosely: an e-mail, or a text file whose pages weren't counted (not an ASCII
+        transcript: see the class's docstring)."""
+        return self.kind == "email" or (self.kind == "text" and not self.paged)
 
     def tc(self, s: str) -> str:
         """tidy_name with this extractor's title_case setting."""
@@ -498,11 +430,13 @@ class RegexExtractor:
 
         First decides what kind of document it is (invoice, transcript, a court caption or none), then
         fills each field. The file name is searched too (index number, case, dates), at 90% of the
-        confidence, because names like '5-22-2026 Roe v Poe - 712345-2024' are common.
+        confidence, because names like '5-22-2026 Roe v Poe - 712345-2024' are common, and so is the name the CAT
+        software gives an ASCII, the year first and the time after it ('26-06-03--10-15': 6/3/2026, CAT_FILE_NAME).
         """
         ex = Extraction()
-        text, numbered = strip_line_numbers(self._clean(ing.text))
-        self.kind = ing.kind
+        # (line numbers far in only on pages counted as a transcript's: an e-mail's indented list is none)
+        text, numbered = strip_line_numbers(self._clean(ing.text), wide=ing.has_pages)
+        self.kind, self.paged = ing.kind, ing.has_pages
         # an invoice says so on its first page: a line that starts "Invoice", and its number, "Bill To"/"To:" or
         # an amount. On an e-mail's page (a From:, Subject: or Sent: line) only its number or "Bill To" count:
         # the e-mail's own To: header and the prices it talks about don't make "Invoice to follow" an invoice
@@ -514,7 +448,7 @@ class RegexExtractor:
         # a transcript numbers its lines. Numbers in front of the text win over the invoice's heading
         # (testimony wrapping onto a line that starts "invoice that you sent"); numbers on lines of their own
         # don't, since an invoice's item column can read 1, 2, 3 too
-        self.is_transcript = numbered or (not invoice and bool(_BARE_LINE_NOS.search(text)))
+        self.is_transcript = numbered or (not invoice and bool(BARE_LINE_NOS.search(text)))
         self.is_invoice = invoice and not self.is_transcript
         self.is_caption_doc = bool(re.search(r"(?i)\bappearances\b|a p p e a r|b e f o r e|\bBEFORE:|-against-|"
                                              r"\bindex\s+n", text))
@@ -545,6 +479,12 @@ class RegexExtractor:
             self._inline_case(stem, fx, 0.55)
             for _, _, v in find_dates(stem):
                 fx.add("dates", v, SRC_REGEX, 0.35, "from file name")
+            for m in CAT_FILE_NAME.finditer(stem):  # (the take's own date: above a date picked out of testimony)
+                year = 2000 + int(m.group(1))
+                v = fmt_date(year, int(m.group(2)), int(m.group(3))) if CAT_YEARS <= year <= date.today().year + 1 \
+                    else None
+                if v:
+                    fx.add("dates", v, SRC_REGEX, 0.6, "from file name")
             for k, cands in fx.fields.items():
                 for c in cands:
                     ex.add(k, c.value, c.source, c.confidence * 0.9, c.note or "from file name")
@@ -676,7 +616,7 @@ class RegexExtractor:
         lettered = re.compile(r"\b(?:PART|Part)(?:\s+No\.?)?[ \t]*[:#]?[ \t]*([A-Z]{1,6}(?:-[A-Z0-9]{1,3})?)\b(?![a-z])")
         # capital words that follow PART in ALL-CAPS text without being one ("PART OF THE RECORD")
         not_a_part = {"OF", "THE", "AND", "IN", "TO", "A", "AN", "IS", "IT", "ON", "FOR", "AS", "OR", "BY", "AT", "NO"}
-        is_email = self.kind in ("email", "text")
+        writing = self.is_writing
         for scope, conf in ((head, 0.9), (text, 0.7)):
             for m in numbered.finditer(scope):
                 word, label, val = m.group(1), m.group(2), m.group(3).upper().replace(" ", "")
@@ -686,8 +626,8 @@ class RegexExtractor:
                 if label:
                     part_conf = conf
                 elif word[0] == "P":
-                    part_conf = conf - 0.15 if is_email else conf
-                elif is_email and not re.match(r"\s+of\b", scope[m.end():m.end() + 4]):
+                    part_conf = conf - 0.15 if writing else conf
+                elif writing and not re.match(r"\s+of\b", scope[m.end():m.end() + 4]):
                     part_conf = 0.5  # "part 7." in a lowercase e-mail
                 else:
                     continue  # "part 2 of the transcript", "part 12 of the record" in testimony
@@ -771,7 +711,7 @@ class RegexExtractor:
         self._index_heading(index_head, reading("index heading"))
         running = reading("text")
         self._inline_case(text, running, 0.6)
-        if self.kind in ("email", "text"):  # lowercase "smith v jones"
+        if self.is_writing:  # lowercase "smith v jones"
             for m in re.finditer(r"\b([a-z][\w.'&-]+)\s+(?:v|vs)\.?\s+([a-z][\w.'&-]+)\b", text, re.I):
                 left, right = m.group(1), m.group(2)
                 if left.lower() not in ("re", "the", "for", "of", "in", "minutes", "transcript"):
@@ -934,16 +874,16 @@ class RegexExtractor:
         dates without a year. Runs of dates joined by 'and', commas or 'through' also become one multi-date
         candidate, and an e-mail naming two to six different dates gets an 'all dates in the text' candidate.
         """
-        is_email = self.kind in ("email", "text")
+        writing = self.is_writing
         body = text
-        if is_email:
+        if writing:
             body = "\n".join(l for l in text.splitlines()
                              # "Sent: ..." / "Date: ..." headers, not "Date of proceedings: ..."
                              if not re.match(r"(?i)^\s*((sent|date|received)\s*:|on .* wrote\s*:?)", l))
         labeled = re.compile(r"(?i)(date\(?s?\)?\s+of\s+(?:the\s+)?(?:proceedings?|minutes|hearing|trial)|"
                              r"proceedings?\s+(?:held\s+)?on|dates?\s*:|held\s+on|minutes\s+(?:from|of|for)|"
                              r"transcripts?\s+(?:from|of|for)|appear(?:ed|ance)\s+on|cal\.?\s*no\.?)\s*:?\s*$")
-        all_dates = find_dates(body, allow_yearless=is_email)
+        all_dates = find_dates(body, allow_yearless=writing)
         for start, end, v in all_dates:
             before = body[max(0, start - 60): start]
             line_start = body.rfind("\n", 0, start) + 1
@@ -954,9 +894,9 @@ class RegexExtractor:
             elif re.fullmatch(r"[A-Za-z]*,?\s*" + re.escape(body[start:end]) + r"\.?", line) and start < len(head) + 20:
                 conf = 0.9 if self.is_caption_doc and not self.is_invoice else 0.45
             elif re.search(r"(?i)\b(on|dated|and|&|of|from|for)\s*$", before):
-                conf = 0.55 if is_email else 0.3
+                conf = 0.55 if writing else 0.3
             else:
-                conf = 0.4 if is_email else 0.25
+                conf = 0.4 if writing else 0.25
             ex.add("dates", v, SRC_REGEX, conf)
         # "on 9/14 and 9/15/2026", "March 3, 4 & 5": runs of dates joined by and / , / & / through
         run: list[str] = []
@@ -969,7 +909,7 @@ class RegexExtractor:
             if len(set(run)) >= 2:
                 ex.add("dates", ", ".join(dict.fromkeys(run)), SRC_REGEX, 0.75, "consecutive dates")
             run = [v]
-        if is_email:  # a request for several days of minutes
+        if writing:  # a request for several days of minutes
             uniq = list(dict.fromkeys(v for _, _, v in all_dates))
             if 2 <= len(uniq) <= 6:
                 ex.add("dates", ", ".join(uniq), SRC_REGEX, 0.5, "all dates in the text")
@@ -1003,15 +943,15 @@ class RegexExtractor:
         The top of a court document counts most; an e-mail's whole text is trusted. Invoices are skipped.
         E-mails may also suggest a label for 'Other' (Jury selection, Verdict, ...).
         """
-        is_email = self.kind in ("email", "text")
+        writing = self.is_writing
         if self.is_invoice:
             return
-        scopes = [(text, 0.8)] if is_email else [(head[:1600], 0.9), (text, 0.4)]
+        scopes = [(text, 0.8)] if writing else [(head[:1600], 0.9), (text, 0.4)]
         for scope, conf in scopes:
             for ptype, pat in self.PROC_PATTERNS.items():
                 if re.search(pat, scope, re.I):
                     ex.add_proc(ptype, conf)
-        if is_email:
+        if writing:
             for label, pat in self.OTHER_PATTERNS.items():
                 if re.search(pat, text, re.I):
                     ex.add("proc_other", label, SRC_REGEX, 0.6)
@@ -1026,7 +966,7 @@ class RegexExtractor:
         On an invoice it reads the totals it lists per speed ('Regular Rate: $94.50', 'Expedited Rate: ...');
         merge.apply_defaults works the page count out from them.
         """
-        if self.kind in ("email", "text") and not self.is_invoice:
+        if self.is_writing and not self.is_invoice:
             # (the words found go with the speed: the window quotes them when it asks which speed the job is)
             for speed, pattern in DELIVERY_WORDS.items():
                 m = re.search(pattern, text)
@@ -1050,18 +990,18 @@ class RegexExtractor:
 
     # ----- pages
     def _pages(self, ing: Ingested, text: str, ex: Extraction) -> None:
-        """Estimated pages: the page count of a transcript PDF (noting its page numbers as read, never worked out
-        from the count: 'transcript pages 358-380', 'transcript pages 1–39, 10–29' where they start again or jump
-        (takes.run_numbers), or only 'starts at page 358' when they don't run on to its last page), or 'N pages'
+        """Estimated pages: the page count of a transcript, from its PDF or its ASCII text file (noting its page
+        numbers as read, never worked out from the count: 'transcript pages 358-380', 'transcript pages 1–39, 10–29'
+        where they start again or jump (takes.run_numbers), or only 'starts at page 358' when they don't run on to its last page), or 'N pages'
         written in an e-mail ('about 1,250 pages' -> 1250). A range of pages in an e-mail ('pages 10-25', 'pp. 10 to
         25') counts them, 16, at a lower confidence; a single page ('p. 10') is not a count. 'expect 30-40 pages' is
         an estimate, the larger number: 40.
         A transcript's count leaves out the word index printed after it, and is read four ways and reconciled
         (takes.count_pages): when the readings disagree or the index looks too long, its confidence is lower and
         the field is marked for review (batch._all_pages offers the other counts). It is counted, not read from
-        the words, so its source is SRC_PDF (the "PDF" badge), not SRC_REGEX.
+        the words, so its source is SRC_PDF (the "PDF" badge, whichever file it was counted from), not SRC_REGEX.
         """
-        if ing.kind == "pdf" and self.is_transcript and ing.page_count:
+        if self.is_transcript and ing.has_pages:
             count = getattr(ing, "count", None)
             pages = body_pages(ing.marks, ing.page_count, count)  # without the word index printed after it
             note = ""
@@ -1081,7 +1021,7 @@ class RegexExtractor:
                 note = count.warning or count.note
             ex.add("est_pages", str(pages), SRC_PDF, count.confidence if count else 0.95,
                    note or "page count of the transcript")
-        if self.kind not in ("email", "text"):
+        if not self.is_writing:
             return
         num, dash = r"(\d{1,3}(?:,\d{3})+|\d{1,5})", r"\s*(?:-|to|through|thru)\s*"
         ranges = []

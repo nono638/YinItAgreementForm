@@ -278,7 +278,7 @@ def test_an_invoice_from_a_caption_and_pages_typed(tmp_path):
     assert job.ordered_pages() == {Attorney(name="Alex B. Counsel").key(): 12, "": 12}
     fill_jobs([job], s, outputs=["invoice", "runsheet"])
     assert any("Invoice" in p.name for p in job.saved)
-    assert job.error == "no run sheet: no transcript PDF among the inputs"
+    assert job.error == "no run sheet: no transcript (PDF or .txt) among the inputs"
 
 
 def test_excerpts_of_pages_typed_bill_by_place():

@@ -77,7 +77,7 @@ from .tracking import carried
 if TYPE_CHECKING:
     from .deliver import Making
 
-NO_INVOICE = "an invoice needs pages to bill: a transcript PDF, or the pages typed in Est. number of pages"
+NO_INVOICE = "an invoice needs pages to bill: a transcript (PDF or .txt), or the pages typed in Est. number of pages"
 
 PAGE = pymupdf.paper_rect("letter")
 TEMPLATE = Path(__file__).resolve().with_name("templates") / "Invoice Template.xlsx"  # for manual use
