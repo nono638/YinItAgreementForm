@@ -172,10 +172,11 @@ records.</li>
 <li><b>Transcript PDFs</b>: the best input. The case details come from the title page. The transcript's total pages (every
 reporter's) are counted, and the invoice bills your pages (your own, when several reporters wrote it).</li>
 <li><b>ASCII transcripts</b> (<code>.txt</code>, as your CAT software exports them): read like a transcript PDF. The
-title page gives the case details, and the pages are counted from their page numbers and the initials at the foot
-of each page. A take's file name (<code>26-06-03--10-15</code>) also gives its date. Dropped with the day's PDF, or
+title page gives the case details, and the pages are counted from their page numbers (the initials at the foot
+of each page, when there are any, say whose). A take's file name (<code>26-06-03--10-15</code>) also gives its date. Dropped with the day's PDF, or
 with the day's combined ASCII, its pages are counted once (the line under <i>Est. number of pages</i> says which file
-was left out).</li>
+was left out). Pasted text is never counted as a transcript: drop the file. How a transcript is told apart:
+<a href="topic:check-transcript">more</a>.</li>
 <li><b>Other PDFs</b>: an invoice, a scanned order, a printed e-mail. Scans are read by Windows' text
 recognition.</li>
 <li><b>Photos and screenshots</b>: JPG, PNG, iPhone HEIC, TIFF, BMP, WebP (<a href="topic:input-photos">more</a>).</li>
@@ -228,8 +229,8 @@ What they say is combined.</p>
 <p>Each field has a badge saying where its value came from:</p>
 <ul>
 <li><b>found</b>: found in the document;</li>
-<li><b>PDF</b>: counted from the transcript itself, its PDF or its <code>.txt</code> (the total page count, every
-reporter's pages);</li>
+<li><b>PDF</b>, <b>TXT</b>: counted from the transcript itself, and the type of its file: its PDF, its ASCII
+<code>.txt</code>, or both, <b>PDF + TXT</b> (the total page count, every reporter's pages);</li>
 <li><b>records</b>: a case name an earlier job with the same index number has in your records. It is a suggestion,
 always highlighted, and Generate asks you to confirm it;</li>
 <li><b>AI</b>: suggested by the <a href="topic:ai-what">AI helper</a>;</li>
@@ -249,7 +250,7 @@ as <i>⚠ 1 missing, 2 to check: Index Number is missing ›</i>:</p>
 <ul>
 <li><b>missing</b>: a required field is blank;</li>
 <li><b>to check</b>: the job's own checks (nobody ticked, two rows that may be one firm, a speed to choose,
-Whose pages… or Who ordered which pages… to decide) and the warnings under the fields (a total page count to check, a date on a weekend
+Whose pages… or Who ordered which pages… to decide) and the warnings under the fields (a total page count to check, a transcript without initials, a date on a weekend
 or a court holiday);</li>
 <li><b>to review</b>: guesses (amber fields).</li>
 </ul>
@@ -277,6 +278,29 @@ the transcript's own count, when the two would decide the <a href="topic:inv-ind
 asks whether to include one.</p>
 <p>Without a transcript, type the pages yourself (<a href="topic:inv-no-transcript">more</a>). Several transcripts in
 one job, such as the days of a trial, are added up.</p>
+"""),
+    T("check-transcript", CHECK, "What makes a transcript: line numbers, page numbers, initials",
+      "transcript recognised recognized detected told apart line numbers page numbers initials foot footer signed "
+      "unsigned no initials warning don't show this again not counted ascii txt",
+      """
+<p>A document is read as a transcript, its pages counted and billed, when its pages have both:</p>
+<ul>
+<li><b>line numbers</b> down the left (1 to 25, or as many as the page has), and</li>
+<li><b>a page number</b> on a line of its own at the top of the page or at its foot (in an ASCII, also at the
+end of the running head: "Proceedings&nbsp;&nbsp;&nbsp;45"). Pages with the reporter's initials count
+even when their numbers are printed in a way the app can't read ("Page 45").</li>
+</ul>
+<p><b>Initials</b> on a line of their own at the foot of each page are optional. They say whose each page is: your
+pages are those with your initials (Settings → My info), the run sheet lists who wrote which pages, and the
+invoice bills your pages. <b>Without initials, every page of the transcript counts as yours</b>, and a warning under
+<i>Est. number of pages</i> says so. If your transcripts never carry initials, click <i>Don't show this again</i> in
+the warning (Settings → Reading documents → <i>Warn when the pages have no initials at their foot</i> turns
+it back on).</p>
+<p>A document laid out as a transcript, with line numbers on at least half its pages, but no page numbers and
+initials on at most one page, isn't counted as a transcript: a warning says so, and you type your pages in <i>Est. number of
+pages</i> (beside a transcript that is counted, the line under it says it was left out). A scanned PDF, whose pages can't be read, counts every page.</p>
+<p>The badge beside <i>Est. number of pages</i> says the type of the file the pages were counted from: <b>PDF</b>,
+<b>TXT</b> (an ASCII), or <b>PDF + TXT</b> when the pages counted come from both (a day's PDF dropped with its own ASCII counts once, from the PDF). Pasted text is never counted as a transcript.</p>
 """),
     T("check-index", CHECK, "Index numbers checked", "index number missing mismatch don't match different keep together "
       "move job of its own case number not read didn't extract wasn't found blank empty pattern regex regular expression docket slash dash own format",
@@ -711,7 +735,7 @@ invoiced without them, and the undecided days can be invoiced on their own later
 <p>A case with a day nobody is ticked on gets no invoice at all until you tick who ordered that day.</p>
 """),
     T("inv-reporters", INVOICE, "Several reporters on one transcript: whose pages",
-      "several reporters shared trial initials my pages your pages whose pages other reporter invoices for billed "
+      "several two reporters shared trial initials my pages your pages whose pages other reporter invoices for billed "
       "line whole transcript total pages difference count every reporter's",
       """
 <p>When reporters take turns on a trial, the initials at the foot of the pages change, and your invoice bills
@@ -1290,7 +1314,8 @@ of its own, left unticked.</li>
       "weekday",
       """
 <p>Each job has a row: its case, date, <i>Day</i> (the day of the week), <i>Total pages</i> (every reporter's pages of the
-transcript, without the word index) and <i>Your pages</i> (the pages with your initials at the foot of the page; <b>?</b> until it can tell).
+transcript, without the word index) and <i>Your pages</i> (the pages with your initials at the foot of the page, every page of a transcript without initials; <b>?</b>
+until it can tell).
 Hover over a job for its full name, index number and documents.</p>
 <p><b>The ticks say which jobs count.</b> Every card on the right (Who ordered, Who pays what, Who transcribed
 what; the Who ordered which pages window, the ticked days of the shown day's invoice) shows every ticked job, whichever one is
@@ -1399,13 +1424,15 @@ invoices for, when <i>Whose pages…</i> bills their pages (<a href="topic:inv-r
 </ul>
 """),
     T("set-reading", SETTINGS, "Settings → Reading documents", "reading documents defaults court county copies title case "
-      "capitals index numbers patterns firms you answered same firm forget",
+      "capitals index numbers patterns initials warn firms you answered same firm forget",
       """
 <ul>
 <li><b>When a document doesn't say</b>: the <b>Court</b>, <b>County</b> and number of <b>Copies</b> a new job
 gets.</li>
 <li><b>Names</b>: <i>Convert ALL-CAPS names to Title Case</i>: "DANA SMITH" becomes "Dana Smith".</li>
 <li><b>Index numbers</b>: patterns of your own, with a box to try them on (<a href="topic:check-index">more</a>).</li>
+<li><b>Transcripts</b>: <i>Warn when the pages have no initials at their foot</i>
+(<a href="topic:check-transcript">more</a>).</li>
 <li><b>Firms you answered</b>: your answers on whether two rows are one firm; <i>Forget</i> one to be asked again
 (<a href="topic:check-same-firm">more</a>).</li>
 </ul>

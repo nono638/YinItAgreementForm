@@ -30,7 +30,7 @@ than page → heading (NN/g: more than two levels of disclosure loses people).
 |---|---|---|
 | My info | is about you, as forms and invoices give your details | Contact · Initials · Signature |
 | Other reporters | is about another reporter: their name on run sheets, the invoices for their pages | Reporters |
-| Reading documents | changes how documents are read, or what fills in when they don't say | When a document doesn't say · Names · Index numbers · Firms you answered |
+| Reading documents | changes how documents are read, or what fills in when they don't say | When a document doesn't say · Names · Index numbers · Transcripts · Firms you answered |
 | AI helper | is about the local AI model (Ollama) that helps read documents | AI helper · The model |
 | Trials | decides how the days of one case are ticked, billed or made together | Who ordered · Invoices and forms · Batches |
 | Dates | decides a date on a form or an invoice, or how turnaround days are counted | Filling in · Turnaround · Business days · Court holidays |

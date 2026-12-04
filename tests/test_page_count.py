@@ -359,9 +359,10 @@ def test_a_cover_page_without_a_number_shows_no_page_zero():
 
 def test_the_run_sheet_row_of_a_transcript_without_initials(tmp_path):
     from minute_filler.runsheet import rows_from
-    ing = ingest_file(page_numbered_transcript(tmp_path / "Roe.pdf", 20, initials=[""] * 20, numbered=False,
+    ing = ingest_file(page_numbered_transcript(tmp_path / "Roe.pdf", 20, initials=[""] * 20,
+                                               numbered=False, number_at=(0,),
                                                index_pages=5))
-    assert ing.marks == [] and ing.count.pages == 20
+    assert not any(m.initials for m in ing.marks) and ing.count.pages == 20
     assert [r.pages for r in rows_from(ing, None, pat_settings())] == [20]
 
 

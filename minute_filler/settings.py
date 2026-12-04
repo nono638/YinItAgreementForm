@@ -538,6 +538,9 @@ class Settings:
     flatten: bool = False
     open_after: bool = True
     title_case_names: bool = True     # "HONORABLE MARIA T. ALVAREZ" -> "Maria T. Alvarez"
+    # warn when a transcript's pages carry no reporter's initials at their foot (Job.initials_warning): every page is
+    # then the user's. Initials are optional; the warning's "Don't show this again" turns it off
+    warn_no_initials: bool = True
     # the user's own index number patterns (Settings -> Reading documents -> Index numbers), regular expressions tried as well
     # as the app's own: each finds the number and the year (extract_regex.index_pattern_problem)
     index_patterns: list = field(default_factory=list)

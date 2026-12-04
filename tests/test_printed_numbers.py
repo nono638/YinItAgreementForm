@@ -180,8 +180,10 @@ def test_a_plain_typed_cover_still_counts_and_still_asks_whose(tmp_path, s):
 def test_a_condensed_transcript_says_min_u_script_on_every_page_and_keeps_them(tmp_path):
     doc = pymupdf.open()
     lines = "\n".join(f"{n:2}  A.  Yes." for n in range(1, 26))
-    for _ in range(4):
-        doc.new_page().insert_text((60, 80), f"{lines}\nMin-U-Script", fontsize=9)
+    for n in range(4):
+        page = doc.new_page()
+        page.insert_text((300, 40), str(101 + n), fontsize=10)
+        page.insert_text((60, 80), f"{lines}\nMin-U-Script", fontsize=9)
     doc.save(tmp_path / "Roe condensed.pdf")
     doc.close()
     ing = ingest_file(tmp_path / "Roe condensed.pdf")

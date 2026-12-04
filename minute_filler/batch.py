@@ -75,7 +75,7 @@ from .fill import agreement_orderers, case_speeds, speeds_case
 from .invoice import (ORDERED_BY_NOBODY, DayOrder, InvoiceOpts, Portion, day_reporters, default_speed,
                       invoice_count, reporters_text)
 from .invoice_math import is_math_file, math_pdfs
-from .ingest import IMAGE_EXT, Ingested, ingest_file
+from .ingest import IMAGE_EXT, UNNUMBERED_MIN, Ingested, ingest_file
 from .log import error as log_error, log
 from .merge import merge, refresh_copies, refresh_dates, refresh_delivery_date, refresh_rate, same_value
 from .models import (Attorney, Candidate, CaseInfo, Extraction, FIELD_LABELS, FieldState, SRC_DERIVED, SRC_PDF,
@@ -542,6 +542,45 @@ class Job:
         self._same = (key, out)
         return list(out)
 
+    def count_types(self) -> str:
+        """The types of the files the transcripts' page count comes from, as the badge of Est. number of pages says
+        them: "PDF", "TXT", "PDF + TXT" (Ingested.file_type); while a record's transcripts are away, theirs
+        (transcript_files); "" with neither. PDF first, then the others by name, whatever order they were dropped in."""
+        types = [d.ing.file_type for d in self.transcripts()]
+        if not types:
+            types = [Path(p).suffix[1:].upper() for p in transcript_files(self.old_sources, self.old_texts)]
+        return " + ".join(sorted({t for t in types if t}, key=lambda t: (t != "PDF", t)))
+
+    def unnumbered(self) -> list[Doc]:
+        """The documents laid out as transcripts whose pages aren't counted: line numbers on UNNUMBERED_MIN pages or
+        more and a page number on none (Ingested.unnumbered), or on fewer when the rules read it as a transcript
+        all the same (a one-page title page: counted before the rule, so not silently dropped). A transcript's pages
+        carry both (the user, 2026-12-03); pages_help says so, as nothing is counted from them."""
+        return [d for d in self.docs if d.ing.unnumbered >= UNNUMBERED_MIN
+                or (d.ing.unnumbered and d.regex.doc_kind == "transcript")]
+
+    def unsigned(self) -> list[Doc]:
+        """The transcripts counted whose pages were read but carry no reporter's initials at their foot (as the user
+        corrected them: Doc.reporters): every page of them is the user's (billed_mask). Initials are optional (the
+        user, 2026-12-03): initials_warning says so, unless Settings.warn_no_initials is off. Not a scan, whose
+        pages couldn't be read (no marks)."""
+        return [d for d in self.transcripts() if d.ing.marks and not d.reporters()]
+
+    def initials_warning(self) -> str:
+        """The warning under Est. number of pages for transcripts without initials (unsigned): "⚠ No reporter's
+        initials were found at the foot of Roe.txt's pages: its 93 total pages all count as your pages". "" when
+        there are none, or the Pages field was typed in (the number typed is billed, not the pages)."""
+        docs = self.unsigned()
+        if not docs or self.pages_typed():
+            return ""
+        names = [d.ing.name for d in docs]
+        n = sum(transcript_pages(d.ing) for d in docs)
+        if len(names) == 1:
+            return (f"⚠ No reporter's initials were found at the foot of {names[0]}'s pages: its {n} total pages "
+                    f"all count as your pages")
+        return (f"⚠ No reporter's initials were found at the foot of the pages of {', '.join(names[:-1])} and "
+                f"{names[-1]}: their {n} total pages all count as your pages")
+
     def transcript_pages(self) -> int:
         """Pages of the transcripts among the inputs (PDF or ASCII), without the word index printed after them; 0 when
         there is none (then no run sheet can be made, nor an invoice unless the pages are typed in)."""
@@ -578,10 +617,15 @@ class Job:
         ("Transcript pages 378–460 · excludes the 13 word-index pages after them", ""). The page numbers are as read,
         in the stretches they run in ("Transcript pages 1–39, 10–29": takes.run_numbers). A Min-U-Script cover left
         out says so ("· without the Min-U-Script cover"). A count taken from another reading than the scan says so on a
-        second line. ("", "") without a transcript (PDF or ASCII)."""
+        second line. A document with line numbers and no page numbers (unnumbered) has its pages not counted: with no
+        transcript counted it is warned of until the Pages field is typed in; beside counted transcripts it is a note
+        (their count stands: nothing to type). ("", "") without either."""
         docs = self.transcripts()
         if not docs:
-            return "", ""
+            loose = [] if self.pages_typed() else [
+                f"{d.ing.name} has line numbers but no page numbers, so it isn't counted as a transcript: type your "
+                f"pages in Est. number of pages" for d in self.unnumbered()]
+            return "", "⚠ " + "\n".join(loose) if loose else ""
         reads = [(d, transcript_pages(d.ing), getattr(d.ing, "count", None)) for d in docs]
         total = sum(n for _, n, _ in reads)
         index = sum(c.index_pages if c else max(0, d.ing.page_count - n) for d, n, c in reads)
@@ -618,6 +662,7 @@ class Job:
             line = f"{span} · {gone}" if index else f"{span} ({gone})"
         notes = [name(d) + c.note for d, _, c in reads if c and c.note and not c.warning]
         notes += [f"{d.ing.name}: not counted, {other.ing.name} has its pages" for d, other in self.same_pages()]
+        notes += [f"{d.ing.name}: not counted, line numbers but no page numbers" for d in self.unnumbered()]
         return "\n".join([line + left_out] + notes), warning
 
     def runsheet_opts(self, s: Settings) -> RunSheetOpts:
@@ -1928,10 +1973,13 @@ def transcript_files(paths: list[str], texts=()) -> list[str]:
 
 
 def _texts_of(job: Job) -> list[str]:
-    """The file names of a job's ASCII transcripts, for its record (job_origin's "texts"): those read, and those its
-    record named (still away, or gone for good: a name is all it is)."""
-    read = {Path(d.path).name for d in job.docs if d.path and d.is_transcript() and d.ing.kind != "pdf"}
-    return sorted(read | {t for t in job.old_texts if isinstance(t, str)})
+    """The file names of a job's ASCII transcripts, for its record (job_origin's "texts"): those counted (not one
+    whose PDF has its pages: Job.transcripts), and those its record named (still away, or gone for good: a name is all
+    it is). A file read now answers for itself: one an older record named that isn't counted now (an ASCII
+    dropped with its own PDF, named by 2.19) is named no more."""
+    read = {Path(d.path).name for d in job.transcripts() if d.path and d.ing.kind != "pdf"}
+    here = {Path(d.path).name.lower() for d in job.docs if d.path}
+    return sorted(read | {t for t in job.old_texts if isinstance(t, str) and t.lower() not in here})
 
 
 def documents_not_here(named: list[str], here: list[str]) -> list[str]:
@@ -2601,7 +2649,8 @@ def _all_dates(case: CaseInfo, job: Job) -> None:
 
 
 def _all_pages(case: CaseInfo, job: Job) -> None:
-    """A job with transcripts (PDF or ASCII) takes its Est. number of pages from them (SRC_PDF, the "PDF" badge), never
+    """A job with transcripts (PDF or ASCII) takes its Est. number of pages from them (SRC_PDF, its badge naming the file
+    type: Job.count_types), never
     from a number in a document's words: every page of the transcripts of the job (days, volumes) added up,
     whoever wrote them, without the word index. Each attorney's minute agreement then shows the pages that
     attorney ordered (Job.ordered_pages) and the invoice bills the user's own pages of them (Job.invoice_pages;

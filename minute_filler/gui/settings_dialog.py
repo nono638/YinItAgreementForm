@@ -318,7 +318,8 @@ class SettingsDialog(QDialog):
         self._fill_reporters()
 
     def _page_reading(self, page: QVBoxLayout, settings: Settings) -> None:
-        """Reading documents: what a new job gets when its documents don't say, names, index numbers, firms."""
+        """Reading documents: what a new job gets when its documents don't say, names, index numbers, what makes a
+        transcript (and the warning when its pages have no initials), firms."""
         f = self._card(page, "When a document doesn't say")
         self.d_court = self._text(f, "default_court", settings.default_court)
         self.d_county = self._text(f, "default_county", settings.default_county)
@@ -329,6 +330,13 @@ class SettingsDialog(QDialog):
                                 "\"HONORABLE MARIA T. ALVAREZ\" is written \"Maria T. Alvarez\".")
         f = self._card(page, "Index numbers")
         self._index_patterns_rows(f, settings)
+        f = self._card(page, "Transcripts")
+        f.addRow(_note("A document is read as a transcript when its pages have line numbers down the left and a page "
+                       "number at the top or the foot. The reporter's initials at the foot of each page are optional: they say "
+                       "which pages are yours."))
+        self.o_initials = self._check(f, "warn_no_initials", settings.warn_no_initials,
+                                      "Under Est. number of pages: without initials, every page of the transcript\n"
+                                      "counts as yours")
         f = self._card(page, "Firms you answered")
         # the answers about rows that may be one firm ("Smith Law" and "Smith Law Group"), kept and for now: one
         # forgotten is asked about again the next time both appear

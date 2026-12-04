@@ -245,7 +245,7 @@ class OllamaExtractor:
         that isn't JSON is asked for again with the schema; an Ollama that doesn't answer (a timeout, a
         connection error) is not asked twice, which would take twice the AI timeout."""
         text = ing.text.strip()
-        transcript = ing.kind == "pdf" or ing.has_pages  # (an ASCII transcript is read as its PDF would be)
+        transcript = ing.kind == "pdf" or ing.laid_out  # (an ASCII transcript is read as its PDF would be)
         if transcript:  # a transcript's title page(s) carry everything
             text = title_pages(text)
         kind = ("text of a court document" if transcript else
@@ -268,7 +268,7 @@ class OllamaExtractor:
                 raise
             data = parse_json(self.client.chat(format=SCHEMA, **base).message.content)
         # a model that read the picture itself can't be checked against any text
-        return self._to_extraction(data, None if images else text, ing.kind, ing.has_pages)
+        return self._to_extraction(data, None if images else text, ing.kind, ing.laid_out)
 
     # ------------------------------------------------------------ validate
     def _to_extraction(self, d: dict, source_text: str | None, kind: str = "text", paged: bool = False) -> Extraction:
@@ -277,9 +277,9 @@ class OllamaExtractor:
 
         kind is the input's Ingested.kind. Whether the model may tick an attorney as the orderer (its
         is_requester) follows Settings.ai_ticks: "text" (the default) only for an e-mail or pasted text
-        (kind "email" or "text", and not a transcript saved as text: one whose pages were counted, paged, or whose
-        lines are numbered; a transcript or a photo lists who appeared, not who ordered), "never" not at all, "any"
-        from every input.
+        (kind "email" or "text", and not a transcript saved as text: one whose pages are laid out as a transcript's,
+        paged (Ingested.laid_out), or whose lines are numbered; a transcript or a photo lists who appeared, not who
+        ordered), "never" not at all, "any" from every input.
 
         The source is cleaned as the rules clean it (RegexExtractor._clean: dashes, ligatures, OCR digits),
         so that '712345–2021' in the text confirms the model's '712345/2021'.

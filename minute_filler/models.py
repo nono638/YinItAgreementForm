@@ -39,7 +39,8 @@ DELIVERY_TYPES = ["Regular", "Expedited", "Daily", "Immediate", "Other"]
 
 # Where a value came from, most to least trustworthy for display purposes.
 SRC_USER, SRC_REGEX, SRC_AI, SRC_DERIVED, SRC_DEFAULT = "you", "regex", "AI", "derived", "default"
-SRC_PDF = "PDF"  # counted from the transcript PDF itself (its pages), not read from its words
+SRC_PDF = "PDF"  # counted from the transcript itself (its pages, PDF or ASCII), not read from its words; the
+# badge names the file type (Job.count_types)
 SRC_RECORDS = "records"  # the user's records: an earlier job with the same index number (a suggestion)
 
 

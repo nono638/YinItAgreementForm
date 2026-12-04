@@ -74,7 +74,9 @@ _BRAND = "min-u-script"  # (a false match would leave a real page unbilled witho
 # what a typed title page says and a Min-U-Script cover doesn't: "-against-", "– v. –", "against" on a line of its own,
 # "Plaintiff", "Defendants", "Index No.", "Ind. No.", "Index Number", "Index: 712345/2021" (its "Word Index" is none of
 # those, nor "In The Matter Of: Jane Roe v. Sam Poe"). What it misses costs a real page, unbilled, with no word said.
-_CAPTION = re.compile(r"(?im)[-–—]\s*(?:against|vs?\.?)\s*[-–—]|^\s*against\s*$|\b(?:plaintiff|defendant)s?\b"
+# AGAINST alone is the caption's own line: testimony and notes say "the plaintiff" and "Index No." too (ingest_plain)
+AGAINST = r"[-–—]\s*(?:against|vs?\.?)\s*[-–—]|^\s*against\s*$"
+_CAPTION = re.compile(r"(?im)" + AGAINST + r"|\b(?:plaintiff|defendant)s?\b"
                       r"|\bind(?:ex)?\.?\s*(?:no\b|number\b|#|:\s*\d+\s*[-/]\s*\d)")
 
 

@@ -395,8 +395,9 @@ class RegexExtractor:
 
     kind is the file's (Ingested.kind: pdf, image, email, text). is_writing says which rules read it: an e-mail or a
     note is read loosely (dates without a year, lowercase names, the speed asked for), a court document strictly. A
-    transcript saved as an ASCII .txt whose pages were counted (paged, Ingested.has_pages) is read as its PDF would
-    be; any other text file, numbered lines and all (an e-mail quoting a page, a numbered list), stays writing.
+    transcript saved as an ASCII .txt whose pages are laid out as a transcript's (paged, Ingested.laid_out) is read as
+    its PDF would be; any other text file, numbered lines and all (an e-mail quoting a page, a numbered list), stays
+    writing.
     """
     def __init__(self, profile: Profile | None = None, title_case: bool = True, index_patterns_=()):
         """profile: the reporter's own details, which are skipped when reading attorneys.
@@ -411,13 +412,13 @@ class RegexExtractor:
         self.own_phones = {re.sub(r"\D", "", self.profile.phone or "")[-10:]} - {""}
         # per-document facts, set by extract() (a field method called on its own sees no document)
         self.kind = ""
-        self.paged = False  # its pages were counted (Ingested.has_pages): a PDF, or a transcript's ASCII
+        self.paged = False  # its pages are a transcript's (Ingested.laid_out): a counted PDF's or ASCII's, or line numbers on most pages
         self.is_invoice = self.is_transcript = self.is_caption_doc = False
 
     @property
     def is_writing(self) -> bool:
-        """An e-mail or a note, read loosely: an e-mail, or a text file whose pages weren't counted (not an ASCII
-        transcript: see the class's docstring)."""
+        """An e-mail or a note, read loosely: an e-mail, or a text file whose pages aren't a transcript's (not an
+        ASCII transcript: see the class's docstring)."""
         return self.kind == "email" or (self.kind == "text" and not self.paged)
 
     def tc(self, s: str) -> str:
@@ -434,9 +435,9 @@ class RegexExtractor:
         software gives an ASCII, the year first and the time after it ('26-06-03--10-15': 6/3/2026, CAT_FILE_NAME).
         """
         ex = Extraction()
-        # (line numbers far in only on pages counted as a transcript's: an e-mail's indented list is none)
-        text, numbered = strip_line_numbers(self._clean(ing.text), wide=ing.has_pages)
-        self.kind, self.paged = ing.kind, ing.has_pages
+        # (line numbers far in only on pages laid out as a transcript's: an e-mail's indented list is none)
+        text, numbered = strip_line_numbers(self._clean(ing.text), wide=ing.laid_out)
+        self.kind, self.paged = ing.kind, ing.laid_out
         # an invoice says so on its first page: a line that starts "Invoice", and its number, "Bill To"/"To:" or
         # an amount. On an e-mail's page (a From:, Subject: or Sent: line) only its number or "Bill To" count:
         # the e-mail's own To: header and the prices it talks about don't make "Invoice to follow" an invoice
@@ -999,7 +1000,7 @@ class RegexExtractor:
         A transcript's count leaves out the word index printed after it, and is read four ways and reconciled
         (takes.count_pages): when the readings disagree or the index looks too long, its confidence is lower and
         the field is marked for review (batch._all_pages offers the other counts). It is counted, not read from
-        the words, so its source is SRC_PDF (the "PDF" badge, whichever file it was counted from), not SRC_REGEX.
+        the words, so its source is SRC_PDF (its badge names the file type: Job.count_types), not SRC_REGEX.
         """
         if self.is_transcript and ing.has_pages:
             count = getattr(ing, "count", None)

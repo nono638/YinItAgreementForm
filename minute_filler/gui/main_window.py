@@ -257,7 +257,8 @@ TICK_TIP = ("Ticked: this day counts. The cards on the right (who ordered, who p
             "what, Who ordered which pages…) show every ticked day, and Generate all makes them.\n"
             "Unticked (greyed): left out of both, to see the difference it makes. Nothing is removed:\n"
             "tick it again to bring it back.")
-YOURS_TIP = ("Your pages: those with your initials at the foot of the page (your initials: Settings → My info).\n"
+YOURS_TIP = ("Your pages: those with your initials at the foot of the page (your initials: Settings → My info),\n"
+             "or every page of a transcript with no initials on its pages.\n"
              "Total pages: every reporter's pages of the transcript.")
 JOB_TIPS = {
     "Case / file": "One job per case and date. Click a job to check or edit it.\n" + TICK_TIP + "\n"
@@ -347,8 +348,8 @@ BADGE_WORDS = {"regex": "found", "derived": "worked out"}
 BADGE_TIPS = {"regex": "Found in the document", "AI": "Suggested by the AI model - please check",
               "default": "Your default setting", "derived": "Worked out from the other details",
               # (the user, 2026-10-30: every count says whose pages)
-              "PDF": "Total pages (every reporter's), counted from the transcript (PDF or .txt), without the\n"
-                     "word index (the line under it says which pages)",
+              "PDF": "Total pages (every reporter's), counted from the transcript (the badge says the type of its\n"
+                     "file: PDF, TXT), without the word index (the line under it says which pages)",
               "records": "From your records: an earlier job with the same index number - please check",
               "you": "Entered by you"}
 BADGE_WIDTH = 74  # (px at 100 %: "worked out" fits)
@@ -755,8 +756,9 @@ class FieldRow(QWidget):
 
     Typing makes the value the user's own (source "you") and calls on_edit(key). Values set by the program
     (set_text, set_state) do not call on_edit. The badge says where the value came from in plain words
-    (BADGE_WORDS: "found" for a value read from the document); show_missing False (nothing loaded yet) leaves a
-    required field that is blank unmarked.
+    (BADGE_WORDS: "found" for a value read from the document; source_word, when set, may say it otherwise: the type
+    of file a page count was counted from); show_missing False (nothing loaded yet) leaves a required field that is
+    blank unmarked.
     """
 
     def __init__(self, key: str, on_edit, multiline: bool = False, calendar: bool = False):
@@ -779,6 +781,9 @@ class FieldRow(QWidget):
         lay.addWidget(self.edit, 1)
         self.calendar = None
         self.marks = None  # a function (year, month) -> {date: name}: the days its calendar marks (the court holidays)
+        # a function source -> what the badge says for it ("" for badge_word's word): Est. number of pages names the
+        # type of the files counted ("TXT") where its source says "PDF" (MainWindow)
+        self.source_word = None
         if calendar:
             self._add_calendar(lay)
         # the other readings of the field: "2 more ▾" (shown only when there are some)
@@ -879,7 +884,8 @@ class FieldRow(QWidget):
         A value not typed by the user is marked for review when the AI suggested it or its confidence is
         below 0.6."""
         st = self.state
-        self.badge.setText(badge_word(st.source) if st.value else "")
+        word = self.source_word(st.source) if self.source_word else ""
+        self.badge.setText((word or badge_word(st.source)) if st.value else "")
         self.badge.setProperty("src", st.source if st.value else "")  # (the source itself: the badge's colour)
         self.badge.setToolTip(BADGE_TIPS.get(st.source, ""))
         review = st.value and st.source != SRC_USER and (st.confidence < 0.6 or st.source in (SRC_AI, SRC_RECORDS))
@@ -1890,6 +1896,9 @@ class MainWindow(QMainWindow):
             row(fb, k)
         fb.labelForField(self.rows["est_pages"]).setToolTip(EST_PAGES_TIP)
         self.rows["est_pages"].edit.setToolTip(EST_PAGES_TIP)
+        # the count's badge names the type of the files it was counted from ("PDF", "TXT", "PDF + TXT"), not "PDF"
+        # whatever they were (the user, 2026-12-03)
+        self.rows["est_pages"].source_word = lambda src: self.cur.count_types() if src == SRC_PDF else ""
         # what the number counts ("Transcript pages 378–460 · excludes the 13 word-index pages after them"), and
         # a warning when the transcript's readings of its pages disagree (Job.pages_help); hidden without a transcript
         help_box = QVBoxLayout()
@@ -1903,6 +1912,16 @@ class MainWindow(QMainWindow):
         self.pages_warn.setObjectName("pagesWarn")
         self.pages_warn.setWordWrap(True)
         help_box.addWidget(self.pages_warn)
+        # a transcript whose pages have no reporter's initials: every page is the user's (Job.initials_warning), and
+        # its link turns the warning off (Settings.warn_no_initials)
+        self.initials_warn = QLabel("")
+        self.initials_warn.setObjectName("pagesWarn")
+        self.initials_warn.setWordWrap(True)
+        self.initials_warn.setTextFormat(Qt.RichText)
+        self.initials_warn.setTextInteractionFlags(Qt.LinksAccessibleByMouse | Qt.LinksAccessibleByKeyboard)
+        self.initials_warn.setFocusPolicy(Qt.TabFocus)  # (the link by keyboard too)
+        self.initials_warn.linkActivated.connect(lambda _: self._stop_initials_warning())
+        help_box.addWidget(self.initials_warn)
         fb.addRow("", help_box)
         self.pages_help_row = help_box
         self.order_form = fb
@@ -4288,7 +4307,7 @@ class MainWindow(QMainWindow):
     # ---------------------------------------------------- UI events
     def _field_edited(self, key: str):
         """The user typed in a field (or picked a suggestion): it goes into the case straight away. The
-        transcripts' own page count typed in Est. number of pages stays the count (badge PDF): as the user's
+        transcripts' own page count typed in Est. number of pages stays the count (source SRC_PDF): as the user's
         number it would bill the other reporters' pages too (see Job.pages_typed). (Only the whole count: this
         runs at each key, and a field emptied or a number half typed must stay as it is. A blank field, or the
         user's own pages typed, are no number of the user's either: Job.is_the_count.)"""
@@ -5393,7 +5412,7 @@ class MainWindow(QMainWindow):
                 parts.append(f"{len(checks)} to check")
             if review:
                 parts.append(f"{len(review)} to review")
-            lines = ([f"Missing: {', '.join(missing)}"] if missing else []) + [f"⚠ {c}" for c in checks] + (
+            lines = ([f"Missing: {', '.join(missing)}"] if missing else []) + [f"⚠ {c.lstrip('⚠').strip()}" for c in checks] + (
                 [f"Guesses to look at (highlighted): {', '.join(review)}"] if review else [])
             lead = "⚠  " if missing or checks else "Ready to fill  ·  "
             # (the first one named, and an arrow: the pill is to be clicked, the user, 2026-10-22)
@@ -5419,8 +5438,9 @@ class MainWindow(QMainWindow):
         ticked, two rows that may be one firm, a speed to choose, index numbers that don't match, Whose pages… or
         Who ordered which pages… or Parties, another day of the case nobody is ticked on (no invoice for the case: it
         goes to that day), no pages to bill, no transcript for the run sheet (the job's checks, _job_checks, with the
-        firm question and the case's other days, which those don't list); the page count to check and a date on a
-        weekend or a court holiday (the warnings under those fields); any other check (nowhere to go); then the guessed
+        firm question and the case's other days, which those don't list); the page count to check, a transcript without
+        initials (for an invoice or a run sheet) and a date on a weekend or a court holiday (the warnings under
+        those fields); any other check (nowhere to go); then the guessed
         fields, in one line. The status pill names the first and goes to it; the Before you generate box shows them all
         (_show_todo)."""
         job, case = self.cur, self.case
@@ -5485,9 +5505,15 @@ class MainWindow(QMainWindow):
                     attorneys()
                 found.append((4, Problem("check", f"No invoice for the case yet: {stuck}",
                                          "No invoice for the case yet", other_day)))
-        if self.pages_warn.text().strip():  # (the transcript's readings disagree: the user, 2026-10-30, whose pages)
-            found.append((7, Problem("check", self.pages_warn.text().strip(), "Check the total page count",
-                                     field("est_pages"))))
+        if warn := self.pages_warn.text().strip():  # (the transcript's readings disagree: the user, 2026-10-30,
+            # whose pages; with none counted, a document of line numbers but no page numbers: its own words)
+            found.append((7, Problem("check", warn, "Check the total page count" if job.transcripts()
+                                     else _short(warn), field("est_pages"))))
+        made = job.makeable(outputs)  # (this job's: a one-reporter case gets no run sheet, whatever the batch)
+        uses_initials = "invoice" in made or "runsheet" in made  # (whose pages: nothing else reads them)
+        initials = job.initials_warning() if self.s.warn_no_initials and uses_initials else ""
+        if initials:  # (initials are optional: the warning's own link turns it off)
+            found.append((7, Problem("check", initials, "No reporter's initials", field("est_pages"))))
         for key, note in self.date_notes.items():
             if note.text().startswith("⚠"):
                 found.append((8, Problem("check", note.text(), _short(note.text()), field(key))))
@@ -5735,8 +5761,7 @@ class MainWindow(QMainWindow):
                        if job.transcript_pages() or job.pages_typed() else
                        "An invoice needs pages to bill, and this job has no transcript (PDF or .txt): type the pages "
                        "to bill in Est. number of pages (Pages and dates) to make one.",
-                       "runsheet": "A run sheet needs a transcript (PDF or .txt) with the initials on its pages, and "
-                                   "this job has none."}
+                       "runsheet": "A run sheet needs a transcript (PDF or .txt), and this job has none."}
             why = "\n".join(reasons[o] for o in missing if o in reasons)
             if QMessageBox.question(
                     self, f"No {left_out}", f"{why}\n\nMake the other outputs without the {left_out}?"
@@ -7148,7 +7173,7 @@ class MainWindow(QMainWindow):
             self.output_boxes["runsheet"].setToolTip(
                 "Adds the transcript's takes (who wrote which pages, from the initials on each page)\n"
                 "to the case's run sheet in Excel, or starts one (Settings → Run sheets)" if job.transcript_pages()
-                else "Needs a transcript (PDF or .txt) among the inputs (the initials on its pages).\n"
+                else "Needs a transcript (PDF or .txt) among the inputs.\n"
                      "Jobs without one get no run sheet.")
             self.rs_info.setText("" if job.transcript_pages() or not job.docs else
                                  "⚠ no transcript (PDF or .txt): no run sheet for this job")
@@ -7505,12 +7530,26 @@ class MainWindow(QMainWindow):
         """The lines under Est. number of pages: what the number counts, and a warning when the transcript's
         readings of its pages disagree (Job.pages_help); the row is hidden for a job without a transcript."""
         line, warning = job.pages_help()
+        initials = job.initials_warning() if self.s.warn_no_initials else ""
         # (the row first: showing it shows every label in it)
-        self.order_form.setRowVisible(self.pages_help_row, bool(line or warning))
+        self.order_form.setRowVisible(self.pages_help_row, bool(line or warning or initials))
         self.pages_help.setText(line)
         self.pages_help.setVisible(bool(line))
         self.pages_warn.setText(warning)
         self.pages_warn.setVisible(bool(warning))
+        self.initials_warn.setText(f"{html.escape(initials, quote=False)}. <a href='stop'>Don't show this again</a>"
+                                   if initials else "")
+        self.initials_warn.setToolTip(f"Initials are optional. Don't show this again turns this warning off;\n"
+                                      f"{path('warn_no_initials')} turns it back on" if initials else "")
+        self.initials_warn.setVisible(bool(initials))
+
+    def _stop_initials_warning(self) -> None:
+        """The initials warning's "Don't show this again": Settings.warn_no_initials off, saved at once, the warning
+        gone (Settings → Reading documents turns it back on)."""
+        self.s.warn_no_initials = False
+        self._save_settings()
+        self._show_pages_help(self.cur)
+        self._update_status()
 
     def _show_whose_pages(self, job: Job, group: list[Job] | None = None) -> str:
         """The Invoice card's Billed row, shown for a transcript of several reporters: "You wrote 65 of 153 total

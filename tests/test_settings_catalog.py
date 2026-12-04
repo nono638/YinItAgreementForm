@@ -165,6 +165,7 @@ def _busy() -> "Settings":
     s.default_court, s.default_county, s.default_copies = "Civil", "Kings", "2"
     s.title_case_names = False
     s.index_patterns = [r"CV-(\d{6})-(\d{2})/QU"]
+    s.warn_no_initials = False
     s.firm_answers = [["smith law", "smith law group", True, "Smith Law", "Smith Law Group"]]
     s.use_ai, s.ai_for_text, s.ai_ticks = False, False, "never"
     s.ollama_model, s.ollama_host, s.ai_timeout = "gemma4:e4b", "http://localhost:9999", 60

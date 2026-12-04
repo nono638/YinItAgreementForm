@@ -161,4 +161,7 @@ QUESTIONS: list[tuple[str, tuple[str, ...]]] = [
     # Settings in pages, and the judge's index (2026-11-12)
     ("dont charge the attorneys for the judges index", ("inv-index", "set-invoice")),
     ("i cant find a setting", ("set-pages",)),
+    # What makes a transcript; initials optional (2026-12-03)
+    ("my transcripts dont have initials at the bottom", ("check-transcript",)),
+    ("why isnt my txt counted as a transcript", ("check-transcript", "input-documents")),
 ]

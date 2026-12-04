@@ -27,8 +27,8 @@ from PIL import Image, ImageOps
 
 from .layout import looks_like_transcript
 from .log import describe, log
-from .takes import (PageCount, count_pages, counted_marks, index_heading, read_pages, read_text_pages, text_pages,
-                    without_cover)
+from .takes import (AGAINST, PageCount, count_pages, counted_marks, index_heading, read_pages, read_text_pages,
+                    text_pages, without_cover)
 
 try:  # iPhone photos (.heic/.heif): pillow-heif teaches Pillow to open them (in requirements and the installer)
     from pillow_heif import register_heif_opener
@@ -41,6 +41,10 @@ except Exception as e:  # (a source install without it): such a photo then gets 
 IMAGE_EXT = {".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tif", ".tiff", ".webp", ".heic", ".heif"}
 HEIF_EXT = {".heic", ".heif"}
 TEXT_PAGES = 3  # a transcript's title and appearances are on its first pages; the rest is dialogue
+# pages with line numbers (and no page number) that make a text a transcript's, its pages uncounted: one is a note's
+# numbered list as often as a transcript's page. And pages signed with initials that make a transcript's pages counted
+# though no page number was read: one is a note's sign-off ("Al") as often (count_transcript)
+UNNUMBERED_MIN = 2
 
 
 @dataclass
@@ -60,13 +64,33 @@ class Ingested:
     marks: list = field(default_factory=list)
     count: PageCount | None = None  # a transcript: its own pages, read four ways and reconciled (takes.count_pages)
     index_head: str = ""            # a transcript: the first lines of its word index (may name the case)
+    # the pages with a transcript's line numbers, when no page carries a page number: no transcript's pages to count
+    # (count_transcript), 0 otherwise
+    unnumbered: int = 0
 
     @property
     def has_pages(self) -> bool:
         """It has pages to count: a PDF (every page of it, when its pages couldn't be read: count is None then), or
-        an ASCII transcript whose pages were read (ingest_plain sets page_count only then). What the total pages and
-        your pages are counted from."""
-        return self.page_count > 0
+        an ASCII transcript whose pages were read (ingest_plain sets page_count only then), but not one whose pages
+        have line numbers and no page numbers (unnumbered). What the total pages and your pages are counted from."""
+        return self.page_count > 0 and not self.unnumbered
+
+    @property
+    def laid_out(self) -> bool:
+        """Its pages are laid out as a transcript's: counted (has_pages), or UNNUMBERED_MIN pages or more with line
+        numbers though none has a page number (read as a transcript all the same, its pages not counted). A note
+        with one numbered list is not."""
+        return self.has_pages or self.unnumbered >= UNNUMBERED_MIN
+
+    @property
+    def file_type(self) -> str:
+        """The type of file it came in, as the window names it: its extension in capitals ("PDF", "TXT", "JPG"),
+        else, for something pasted or a name without one, its kind ("text", "photo", "PDF", "e-mail"). A name's last
+        dot is no extension when what follows isn't one ("Roe v. Poe", "Roe 6.3.2026")."""
+        ext = Path(self.name).suffix[1:]
+        if re.fullmatch(r"[A-Za-z][A-Za-z0-9]{0,4}", ext):
+            return ext.upper()
+        return {"image": "photo", "pdf": "PDF", "email": "e-mail"}.get(self.kind, "text")
 
 
 # --------------------------------------------------------------------- OCR
@@ -210,7 +234,22 @@ def _read_pdf(doc: pymupdf.Document, name: str) -> Ingested:
 def count_transcript(ing: Ingested, facts: list, page_count: int, what: str) -> None:
     """Sets a transcript's count, marks and index heading from the facts of its pages (takes.read_pages for a PDF,
     takes.read_text_pages for an ASCII; what names it in the count's warnings, "PDF" or "file"). A Min-U-Script cover
-    is left out of the pages here, once (takes.without_cover; count.cover says so)."""
+    is left out of the pages here, once (takes.without_cover; count.cover says so).
+
+    A transcript's pages carry line numbers and page numbers; the reporter's initials at the foot are optional (the
+    user, 2026-12-03). Pages with line numbers, half the file's or more, when no page has a page number are no
+    transcript's to count: nothing is set but unnumbered (Job.pages_help says so). Pages signed with the reporter's
+    initials, UNNUMBERED_MIN of them or more, are a transcript's all the same: their numbers may be printed in a way
+    not read ("Page 45", "- 45 -"), and they were counted before the rule (one page signed may be a note's sign-off,
+    "Al"). Pages that couldn't be read (a scan, after a typed title page with line numbers) have neither: they are
+    counted as before (every page of a PDF)."""
+    lined = sum(f.lined for f in facts)
+    signed = sum(bool(f.mark.initials) for f in facts)
+    if lined and lined * 2 >= len(facts) and signed < UNNUMBERED_MIN and not any(
+            f.mark.number is not None or f.zero for f in facts):
+        ing.unnumbered = lined
+        log.info("pages with line numbers but no page numbers: not counted")
+        return
     facts, cover = without_cover(facts)
     ing.count = count_pages(facts, page_count - cover, cover, what)
     ing.count.cover = cover
@@ -307,8 +346,12 @@ def ingest_plain(name: str, text: str) -> Ingested:
     headers) has its pages read and counted as a PDF's are (takes.read_text_pages, count_transcript), and keeps the
     text of its first TEXT_PAGES pages, as a PDF does, so that the dates and names in the testimony don't compete
     with the title page's. Its pages count only when a page has a transcript's line numbers (8 in a row from 1,
-    takes.has_line_numbers) and some page carried a printed number or initials: a note with a numbered list and a
-    sign-off ("Al") has no pages to bill."""
+    takes.has_line_numbers) and some page carries a page number (count_transcript); initials are optional. A note
+    with a numbered list and a sign-off ("Al") has no pages to bill. Pages with line numbers and no page number keep
+    the first pages' text all the same when there are UNNUMBERED_MIN of them (Ingested.laid_out), if the file is
+    laid out as a transcript's: a title page first (its "-against-" line: a note names "the plaintiff" and the
+    "Index No." too), or the CAT software's form feeds between pages (a note quoting two pages of testimony is
+    still a note)."""
     ing = Ingested(name, "text", text=text)  # (a saved e-mail too: as a file, it has always been read as text)
     if has_mail_headers(text) or not looks_like_transcript(text, wide=True):
         return ing
@@ -317,15 +360,18 @@ def ingest_plain(name: str, text: str) -> Ingested:
         if not any(f.lined for f in facts):  # (no page of a transcript)
             return ing
         count_transcript(ing, facts, len(facts), "file")
+        if ing.unnumbered and not ("\f" in text or re.search("(?im)" + AGAINST, text_pages(text)[0])):
+            ing.unnumbered = 0  # (a note quoting a transcript's lines: no title page, no CAT form feeds)
     except Exception as e:  # (still read as a transcript's text, with no pages counted)
         log.warning("could not read the pages of a text transcript: %s", describe(e))
         ing.marks = []
-    if not ing.marks:
+    if ing.marks:
+        ing.page_count = len(facts)
+        ing.first_page_no = ing.marks[0].number
+    else:
         ing.count, ing.index_head = None, ""
-        return ing
-    ing.page_count = len(facts)
-    ing.text = "\n\f\n".join(text_pages(text)[:TEXT_PAGES])
-    ing.first_page_no = ing.marks[0].number
+    if ing.laid_out:
+        ing.text = "\n\f\n".join(text_pages(text)[:TEXT_PAGES])
     return ing
 
 
